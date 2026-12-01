@@ -26,71 +26,16 @@ AWS에 두 시크릿 리소스가 이미 있다면 운영자가 할 일은 Vault
 
 1. 승인된 AWS 계정, 리전, 대상 이름, **AWS 쓰기 범위(기존 값 갱신만인지, 신규 생성도 허용인지)**를 확인한다. 실제 값은 사용자에게 채팅으로 요청하지 않는다. 아직 Vault에 원본이 없다면 사람이 신뢰된 Vault 세션에서 위 표의 필드를 등록하도록 요청하고 중단한다.
 2. Vault에 기한부 OIDC 세션으로 로그인한 WSL과 유효한 AWS CLI 세션에서 실행한다. 필요한 도구는 Bash, Vault CLI, AWS CLI, Python 3이다. 세션 만료나 권한 부족이면 재로그인 또는 최소 권한 부여를 요청한다. 인증 우회나 관리자 토큰 공유로 해결하지 않는다.
-3. 아래 블록은 **운영 변경 명령**이다. `TARGET_AWS_ACCOUNT`와 `VAULT_ADDR`을 확인하고 실행한다. 기본 `existing-only`는 두 AWS 대상이 모두 존재할 때만 갱신한다. 누락 대상을 만드는 것은 별도로 승인받은 경우 `PUBLISH_MODE=create-if-missing`으로 실행한다.
+3. 저장소 루트에서 [발행 스크립트](../../auth/vault/publish-worker-bootstrap-secrets.sh)를 실행한다. **운영 변경 명령**이므로 `TARGET_AWS_ACCOUNT`와 `VAULT_ADDR`을 확인한다. 기본 `existing-only`는 두 AWS 대상이 모두 존재할 때만 갱신한다. 누락 대상을 만드는 것은 별도로 승인받은 경우 `PUBLISH_MODE=create-if-missing`으로 실행한다.
 4. 완료 보고에는 성공·실패 단계, 대상 ARN 및 버전 ID만 남긴다. `vault kv get`이나 `aws secretsmanager get-secret-value`의 원문을 채팅·에이전트 출력에 남기지 않는다. 두 AWS 쓰기는 원자적이지 않으므로 중간에 실패하면 어느 버전까지 반영됐는지 메타데이터를 확인한 뒤 재실행한다.
 
 ```bash
-set +x
-set -euo pipefail
-umask 077
-export AWS_PAGER=''
-region=ap-northeast-2
-mode="${PUBLISH_MODE:-existing-only}"
-case "$mode" in existing-only|create-if-missing) ;; *) echo 'Unknown publish mode' >&2; exit 1;; esac
-: "${TARGET_AWS_ACCOUNT:?Set the approved AWS account ID}"
-: "${VAULT_ADDR:?Set the verified Vault HTTPS address}"
-[[ "$VAULT_ADDR" == https://* && -z "${VAULT_SKIP_VERIFY:-}" ]]
-vault_bin="${VAULT_BIN:-$HOME/.local/bin/vault}"
-actual_account=$(aws sts get-caller-identity --query Account --output text)
-[[ "$actual_account" == "$TARGET_AWS_ACCOUNT" ]] || { echo 'Unexpected AWS account' >&2; exit 1; }
-
-# 권한 제한 임시 파일만 사용한다. 시크릿 값은 명령 인자·표준 출력에 넣지 않는다.
-tmp=$(mktemp -d)
-trap 'rm -rf -- "$tmp"' EXIT
-keys=(tailscale-oauth-client k3s-agent-token)
-declare -A operation
-for key in "${keys[@]}"; do
-  target="homelab/k3s/worker-bootstrap/$key"
-  if aws secretsmanager describe-secret --region "$region" --secret-id "$target" \
-      --query '{ARN:ARN,DeletedDate:DeletedDate}' --output json > "$tmp/target.json" 2> "$tmp/describe.error"; then
-    if ! python3 -c 'import json, sys; d=json.load(sys.stdin); sys.exit(not (d.get("ARN") and d.get("DeletedDate") is None))' < "$tmp/target.json"; then
-      printf 'Target is invalid or scheduled for deletion: %s\n' "$target" >&2
-      exit 1
-    fi
-    operation[$key]=put-secret-value
-  elif [[ "$mode" == create-if-missing ]] && grep -Fq 'ResourceNotFoundException' "$tmp/describe.error"; then
-    operation[$key]=create-secret
-  else
-    printf 'Target unavailable or missing without creation approval: %s\n' "$target" >&2
-    exit 1
-  fi
-done
-
-read_vault() {
-  local path=$1
-  shift
-  "$vault_bin" kv get -mount=worker-bootstrap -format=json "$path" |
-    python3 -c 'import json, sys
-try:
-    data = json.load(sys.stdin)["data"]["data"]
-    keys = sys.argv[1:]
-    if not all(isinstance(data.get(k), str) and data[k].strip() for k in keys):
-        raise ValueError
-    json.dump({k: data[k] for k in keys}, sys.stdout)
-except (ValueError, KeyError, TypeError, AttributeError):
-    sys.exit("Missing or invalid required Vault fields")' "$@" > "$tmp/$path.json"
-}
-read_vault tailscale-oauth-client client_id client_secret
-read_vault k3s-agent-token value
-
-for key in "${keys[@]}"; do
-  target="homelab/k3s/worker-bootstrap/$key"
-  identifier=--secret-id
-  if [[ "${operation[$key]}" == create-secret ]]; then identifier=--name; fi
-  aws secretsmanager "${operation[$key]}" --region "$region" "$identifier" "$target" \
-    --secret-string "file://$tmp/$key.json" --query '{ARN:ARN,VersionId:VersionId}' --output json
-done
+TARGET_AWS_ACCOUNT=579138739082 \
+VAULT_ADDR=https://nika.tail132c0e.ts.net:8200 \
+./auth/vault/publish-worker-bootstrap-secrets.sh
 ```
+
+기본 Vault CLI 경로는 `$HOME/.local/bin/vault`다. 설치 위치가 다르면 `VAULT_BIN`으로 지정한다.
 
 ## 확인과 교체
 
