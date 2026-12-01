@@ -19,7 +19,7 @@ fi
 
 vault_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 
-vault policy write tailscale-key-relay "$vault_dir/policies/tailscale-key-relay.hcl"
+vault policy write tailscale-key-issuer "$vault_dir/policies/tailscale-key-issuer.hcl"
 vault policy write k3s-worker-bootstrap "$vault_dir/policies/k3s-worker-bootstrap.hcl"
 
 vault write auth/worker-kubernetes/config \
@@ -28,11 +28,11 @@ vault write auth/worker-kubernetes/config \
   token_reviewer_jwt="@$REVIEWER_JWT_FILE" \
   disable_local_ca_jwt=true
 
-vault write auth/worker-kubernetes/role/tailscale-key-relay \
-  bound_service_account_names=tailscale-key-relay \
+vault write auth/worker-kubernetes/role/tailscale-key-issuer \
+  bound_service_account_names=tailscale-key-issuer \
   bound_service_account_namespaces=worker-bootstrap \
   audience=vault-worker-bootstrap \
-  token_policies=tailscale-key-relay \
+  token_policies=tailscale-key-issuer \
   token_no_default_policy=true \
   token_type=service \
   token_ttl=5m \
