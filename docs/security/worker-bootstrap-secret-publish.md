@@ -4,9 +4,9 @@
 
 초기 운영 방식은 로컬 관리 터미널에서 필요한 때만 발행하는 것이다. Vault가 원본이고 AWS Secrets Manager는 EC2 부팅용 복제본이다. 수동 실행은 **원본 등록·교체 시점**에만 필요하다. 개별 EC2의 증설과는 무관하며, 일회용 Tailscale 가입 키를 미리 발급하거나 AWS에 저장하지 않는다.
 
-이 문서는 런북과 목표 구조다. AWS 시크릿의 실제 생성, 워커 읽기 성공, Karpenter 자동 증설 성공을 기록한 문서가 아니다. PR #13의 기존 EC2 → Vault 인증 구성이 이 배포 방식으로 자동 전환되는 것도 아니다.
+이 문서는 발행 런북과 확인 결과를 기록한다. AWS 대상 생성과 `AWSCURRENT`는 확인했지만 워커의 읽기나 Karpenter 자동 증설은 검증되지 않았다. PR #13의 기존 EC2 → Vault 인증 구성이 이 배포 방식으로 자동 전환되는 것도 아니다.
 
-| 원본: Vault KV v2 | 필드 | AWS Secrets Manager 대상 이름(제안) |
+| 원본: Vault KV v2 | 필드 | AWS Secrets Manager 대상 이름 (`ap-northeast-2`) |
 | --- | --- | --- |
 | `worker-bootstrap/tailscale-oauth-client` | `client_id`, `client_secret` | `homelab/k3s/worker-bootstrap/tailscale-oauth-client` |
 | `worker-bootstrap/k3s-agent-token` | `value` | `homelab/k3s/worker-bootstrap/k3s-agent-token` |
@@ -20,7 +20,7 @@ AWS에 두 시크릿 리소스가 이미 있다면 운영자가 할 일은 Vault
 - 장소: Vault HTTPS에 접근 가능한 신뢰된 노트북/WSL. `VAULT_ADDR`를 검증된 Vault 주소로 설정하고 OIDC 로그인한다. 인증서 검증은 끄지 않는다.
 - Vault 발행 세션에는 `worker-bootstrap/data/tailscale-oauth-client`, `worker-bootstrap/data/k3s-agent-token`의 `read` 권한이 필요하다. 저장소의 [관리 ACL](../../auth/vault/policies/vault-admin.hcl)은 이 두 경로에만 시크릿 본문 읽기를 허용한다. 권한 있는 Vault 관리자가 **Policies → ACL Policies → `vault-admin` → Edit policy**에서 기존 두 경로에 `read`를 추가한다. `path { ... }`는 정책 HCL이지 웹 CLI 명령이 아니다. Git에 파일을 추가하거나 PR을 머지하는 것만으로 운영 Vault 정책이 바뀌지는 않는다.
 - AWS CLI는 대상을 확인한 관리자 또는 발행 전용 세션을 쓴다. 기본 모드에는 두 이름에 대한 `secretsmanager:DescribeSecret`, `secretsmanager:PutSecretValue`만 필요하다. 신규 생성까지 승인받았을 때만 `secretsmanager:CreateSecret`을 사용한다. 발행 계정에 AWS 시크릿 본문 읽기 권한은 필요하지 않다. EC2 워커 역할은 반대로 두 대상만 읽고 쓰지 못하도록 분리한다.
-- 기존 워커 역할의 AWS Organizations 거부 결과는 별도로 확인한다. AWS에 값이 기록됐다고 해서 EC2에서 읽을 수 있는 것은 아니다. 기존 PoC 역할의 시크릿 정책은 위 두 제안 이름에 맞추어 별도 리뷰가 필요하다.
+- AWS에 값이 기록됐다고 해서 EC2에서 읽을 수 있는 것은 아니다. 기존 워커 역할은 이전 `tailscale-auth-key` 이름만 허용하므로 실제 대상 두 ARN에 맞춰 별도 변경이 필요하다. 두 대상의 역할 시뮬레이션에서 AWS Organizations 거부도 확인했으므로 상위 정책을 별도로 확인한다.
 
 ## 에이전트 실행 절차
 
@@ -103,6 +103,8 @@ done
 
 ## 검증 기록
 
-셸 구문과 모의 CLI로 기존 두 대상 갱신, 기본 모드에서 대상 하나가 누락된 경우 쓰기 중단, 생성 허용 모드에서 누락 대상만 생성, 삭제 예정·권한 거부·계정 불일치·원본 필드 누락 시 쓰기 중단을 확인했다. 발행 절차의 운영 Vault 본문 조회나 AWS 생성·갱신은 수행하지 않았다.
+셸 구문과 모의 CLI로 기존 두 대상 갱신, 기본 모드에서 대상 하나가 누락된 경우 쓰기 중단, 생성 허용 모드에서 누락 대상만 생성, 삭제 예정·권한 거부·계정 불일치·원본 필드 누락 시 쓰기 중단을 확인했다.
 
-2026-12-01 원본 준비: minipc K3s에서 별도 워커용 부트스트랩 토큰을 `--ttl 0`으로 생성하고 만료 필드가 없음을 확인했다. `worker-bootstrap/k3s-agent-token`의 `value` 필드에 저장했다. `worker-bootstrap/tailscale-oauth-client`에도 `client_id`, `client_secret`을 등록했다. 두 경로의 Vault KV 버전 `1`을 메타데이터로 확인했다. 실제 Tailscale 키 발급, K3s 조인, AWS 발행은 미검증이다.
+2026-12-01 원본 준비: minipc K3s에서 별도 워커용 부트스트랩 토큰을 `--ttl 0`으로 생성하고 만료 필드가 없음을 확인했다. `worker-bootstrap/k3s-agent-token`의 `value` 필드에 저장했다. `worker-bootstrap/tailscale-oauth-client`에도 `client_id`, `client_secret`을 등록했다. 두 경로의 Vault KV 버전 `1`을 메타데이터로 확인했다.
+
+2026-12-01 AWS 발행: 노트북 WSL의 OIDC Vault 세션과 AWS CLI로 승인된 `create-if-missing` 모드를 실행했다. 서울 리전의 두 대상을 신규 생성하고 반환된 버전이 모두 `AWSCURRENT`인지 메타데이터로 확인했다. 워커 역할로 실제 읽기, Tailscale 키 발급, Karpenter를 통한 K3s 조인은 수행하지 않았다.
