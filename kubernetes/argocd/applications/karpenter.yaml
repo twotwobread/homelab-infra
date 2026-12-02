@@ -16,14 +16,18 @@ spec:
         valueFiles:
           - $values/kubernetes/karpenter/controller-values.yaml
     - repoURL: https://github.com/twotwobread/homelab-infra.git
-      # Replace only after these files are reviewed and committed upstream.
-      targetRevision: REPLACE_WITH_APPROVED_COMMIT_SHA
+      # This source supplies values only. Never add a path to workers or tests.
+      targetRevision: develop
       ref: values
   destination:
     server: https://kubernetes.default.svc
     namespace: karpenter
   syncPolicy:
-    # Manual sync only: no automated prune or self-heal.
+    automated:
+      enabled: true
+      prune: false
+      selfHeal: false
+      allowEmpty: false
     syncOptions:
       - CreateNamespace=true
       - FailOnSharedResource=true
