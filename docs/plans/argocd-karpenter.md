@@ -4,7 +4,7 @@
 
 자동 Sync 전환 뒤 첫 rollout은 controller만 대상으로 한다. chart 1.15.1의 release 이미지 digest를 고정하고 Git values의 replicas를 1로 바꾼다. workers Application·NodePool·테스트 Pod는 추가하지 않는다.
 
-- 머지 전 `karpenter` namespace에 `karpenter-controller-config` ConfigMap의 `CLUSTER_ENDPOINT`가 실제 CA/SAN과 일치하는 사설 HTTPS K3s endpoint인지 운영자가 확인한다. 별도 controller 전용 STS 세션이 `karpenter-controller-aws` Secret의 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`으로 공급되어야 한다. 이 단기 세션 방식은 제안이며, 공급·갱신·만료 전 Pod 재기동 책임을 정하기 전에는 머지하지 않는다. 워커 profile·관리자 세션 재사용이나 원문 Git/로그/인자 전달은 금지한다. Secret을 통한 공급이 승인되지 않으면 대체 인증 경로를 먼저 결정한다.
+- K3s endpoint는 `homelab` context와 동일한 `https://172.30.1.70:6443`을 chart values에 선언한다. 별도 endpoint ConfigMap은 필요 없다. 워커에서의 사설 경로·TLS 검증은 워커 실험의 별도 조건이다. `karpenter` namespace에 별도 controller 전용 STS 세션이 `karpenter-controller-aws` Secret의 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`으로 공급되어야 한다. 이 단기 세션 방식은 제안이며, 공급·갱신·만료 전 Pod 재기동 책임을 정하기 전에는 머지하지 않는다. 워커 profile·관리자 세션 재사용이나 원문 Git/로그/인자 전달은 금지한다. Secret을 통한 공급이 승인되지 않으면 대체 인증 경로를 먼저 결정한다.
 - 필수 참조가 없으면 Pod는 `CreateContainerConfigError`가 되며, `replicas=1`만으로 Ready가 보장되지 않는다. 머지 직전 NodePool/NodeClaim/EC2NodeClass 부재도 확인한다. IAM 변경·자원 생성은 이 PR 범위 밖이다.
 - 머지 후 수동 Sync 없이 Application이 머지 SHA로 Synced, Deployment `1/1 Ready`, 재시작·AWS 인증 오류 및 NodeClaim 없음까지 확인한다. 기동 실패 시 워커를 열지 않고 replicas를 0으로 복원하는 Git 변경으로 중단한다. 이 단계는 EC2 생명주기 검증이 아니다.
 

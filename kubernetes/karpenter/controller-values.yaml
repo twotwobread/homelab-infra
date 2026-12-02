@@ -9,9 +9,6 @@ controller:
     tag: 1.15.1
     digest: sha256:8314ff9c6bca66372031e80532c18025bbe6d34eae2443849d9ff02796fb09c8
   env:
-    - name: CLUSTER_ENDPOINT
-      valueFrom:
-        configMapKeyRef: {name: karpenter-controller-config, key: CLUSTER_ENDPOINT}
     # Use only a dedicated controller STS session; no worker or operator credentials.
     - name: AWS_ACCESS_KEY_ID
       valueFrom:
@@ -41,8 +38,7 @@ controller:
       memory: 1Gi
 settings:
   clusterName: homelab
-  # Supplied via required CLUSTER_ENDPOINT above instead of a literal chart setting.
-  clusterEndpoint: ""
+  clusterEndpoint: https://172.30.1.70:6443
   eksControlPlane: false
   enableZonalShift: false
   interruptionQueue: ""

@@ -49,7 +49,7 @@ assert env["AWS_REGION"] == "ap-northeast-2"
 assert env["AWS_EC2_METADATA_DISABLED"] == "true"
 refs = {v['name']: v.get('valueFrom') for v in container['env']}
 assert len(refs) == len(container['env']), 'duplicate controller env'
-assert refs['CLUSTER_ENDPOINT'] == {'configMapKeyRef': {'name': 'karpenter-controller-config', 'key': 'CLUSTER_ENDPOINT'}}
+assert env['CLUSTER_ENDPOINT'] == 'https://172.30.1.70:6443'
 for key in ('AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN'):
     assert refs[key] == {'secretKeyRef': {'name': 'karpenter-controller-aws', 'key': key}}
 assert env["EKS_CONTROL_PLANE"] == "false"
