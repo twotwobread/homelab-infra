@@ -1,0 +1,12 @@
+{
+  "providerVersion": "1.15.1",
+  "providerCommit": "2b6449d0a2d8eec32df41b36eb292e76359dfe1e",
+  "coreVersion": "1.15.1",
+  "coreCommit": "8fb3abde2be3111cd26e0c0f45ac0babdeb8e9c0",
+  "chartDigest": "sha256:5cbfa7669966457b42de2d52f7c4b743324603275af0d9343369cfd7da7c769b",
+  "k3sVersion": "v1.36.5+k3s1",
+  "controllerImage": "public.ecr.aws/karpenter/controller:1.15.1",
+  "controllerImageDigest": null,
+  "bootstrapAMI": null,
+  "tailscaleVersion": null
+}

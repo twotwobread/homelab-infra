@@ -1,0 +1,7 @@
+{
+  "chartRepository": "https://argoproj.github.io/argo-helm",
+  "chart": "argo-cd",
+  "chartVersion": "10.20.4",
+  "appVersion": "v3.6.4",
+  "chartSHA256": "e4bff97cb24481fdc6a55b5b9a9ce23df4e77b02e4d8319c3bd9c17d78038707"
+}

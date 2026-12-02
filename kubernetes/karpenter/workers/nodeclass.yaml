@@ -1,0 +1,38 @@
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: homelab-cpu-poc
+spec:
+  amiFamily: Custom
+  # Deliberately unresolved: select a reviewed, immutable bootstrap AMI before approval.
+  amiSelectorTerms:
+    - id: ami-00000000000000000
+  subnetSelectorTerms:
+    - id: subnet-00000000000000000
+  securityGroupSelectorTerms:
+    - id: sg-00000000000000000
+  instanceProfile: homelab-k3s-worker-bootstrap
+  kubelet:
+    maxPods: 110
+  metadataOptions:
+    httpEndpoint: enabled
+    httpProtocolIPv6: disabled
+    httpPutResponseHopLimit: 1
+    httpTokens: required
+  blockDeviceMappings:
+    - deviceName: /dev/xvda
+      ebs:
+        volumeType: gp3
+        volumeSize: 8Gi
+        encrypted: true
+        deleteOnTermination: true
+  tags:
+    HomelabExperiment: karpenter-single-cpu
+  # This AMI entrypoint is a contract, NOT an implemented secret consumer.
+  # No remote installers, credentials, token arguments or TLS bypasses here.
+  userData: |
+    #!/bin/bash
+    set -eu
+    set +x
+    test -x /usr/local/libexec/homelab-worker-bootstrap
+    exec /usr/local/libexec/homelab-worker-bootstrap

@@ -1,0 +1,19 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: karpenter-workers
+  namespace: argocd
+  # No cascading deletion finalizer: Application deletion must not terminate workers.
+spec:
+  project: homelab-infra
+  source:
+    repoURL: https://github.com/twotwobread/homelab-infra.git
+    targetRevision: REPLACE_WITH_APPROVED_COMMIT_SHA
+    path: kubernetes/karpenter/workers
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: karpenter
+  syncPolicy:
+    # Sync manually ONLY after CRDs and the controller are ready.
+    syncOptions:
+      - FailOnSharedResource=true
