@@ -1,0 +1,14 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadWorkerBootstrapSecrets",
+      "Effect": "Allow",
+      "Action": "secretsmanager:GetSecretValue",
+      "Resource": [
+        "arn:aws:secretsmanager:ap-northeast-2:579138739082:secret:homelab/k3s/worker-bootstrap/tailscale-oauth-client-7eNG8f",
+        "arn:aws:secretsmanager:ap-northeast-2:579138739082:secret:homelab/k3s/worker-bootstrap/k3s-agent-token-uxBTXD"
+      ]
+    }
+  ]
+}

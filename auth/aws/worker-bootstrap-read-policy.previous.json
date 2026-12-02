@@ -1,0 +1,11 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadDesignatedTailscaleJoinKey",
+      "Effect": "Allow",
+      "Action": "secretsmanager:GetSecretValue",
+      "Resource": "arn:aws:secretsmanager:ap-northeast-2:579138739082:secret:homelab/k3s/worker-bootstrap/tailscale-auth-key-??????"
+    }
+  ]
+}
