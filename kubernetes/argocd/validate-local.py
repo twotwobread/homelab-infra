@@ -17,16 +17,22 @@ for app in apps:
     assert app['metadata']['namespace'] == 'argocd'
     assert not app['metadata'].get('finalizers')
     assert spec['project'] == 'homelab-infra'
-    assert 'automated' not in spec['syncPolicy']
+    is_controller = app['metadata']['name'] == 'karpenter'
+    if is_controller:
+        assert spec['syncPolicy']['automated'] == dict(enabled=True, prune=False, selfHeal=False, allowEmpty=False)
+    else:
+        assert app['metadata']['name'] == 'karpenter-workers' and 'automated' not in spec['syncPolicy']
     assert spec['destination'] in project['destinations']
     for source in spec.get('sources', [spec.get('source')]):
         assert source['repoURL'] in project['sourceRepos']
         if 'chart' in source:
             assert source['targetRevision'] == '1.15.1'
             assert source['helm']['skipCrds'] is False
+        elif is_controller:
+            assert source['targetRevision'] == 'develop' and 'path' not in source
         else:
             assert source['targetRevision'] == module.DRAFT or module.full_sha(source['targetRevision'])
-            assert source.get('path') in (None, 'kubernetes/karpenter/workers')
+            assert source['path'] == 'kubernetes/karpenter/workers'
 controller = next(a['spec'] for a in apps if a['metadata']['name'] == 'karpenter')
 assert controller['sources'][0]['helm']['valueFiles'] == ['$values/kubernetes/karpenter/controller-values.yaml']
 assert controller['sources'][1]['ref'] == 'values'
@@ -43,8 +49,7 @@ for folder, kinds in [('workers', {'EC2NodeClass', 'NodePool'}), ('tests', {'Nam
             assert obj['spec']['limits']['cpu'] == '0'
 values = yaml.safe_load((root.parent/'karpenter/controller-values.yaml').read_text())
 assert values['replicas'] == 0
-pin = controller['sources'][1]['targetRevision']
-expected = 'a' * 40 if pin == module.DRAFT else pin
+expected = 'a' * 40
 rendered = module.render(expected)
 assert rendered['metadata']['name'] == 'karpenter'
 assert rendered['spec']['sources'][1]['targetRevision'] == expected
@@ -56,4 +61,4 @@ for invalid in ['develop', 'HEAD', '9ab18de', '0' * 40, 'A' * 40]:
     except ValueError:
         continue
     raise AssertionError('invalid revision accepted')
-print('PASS: manual-only Applications, repository/project boundaries, draft/pinned revision gate, workers/tests separation, zero launch limits; revision renderer (1 positive, 5 negative)')
+print('PASS: controller values auto-sync, workers manual, pinned manual fallback, workers/tests separation, zero launch limits; revision renderer (1 positive, 5 negative)')

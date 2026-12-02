@@ -25,8 +25,10 @@ def render(revision):
     path = Path(__file__).resolve().parent / "applications/karpenter.yaml"
     app = yaml.safe_load(path.read_text())
     refs = [source for source in app['spec']['sources'] if source.get('ref') == 'values']
-    if len(refs) != 1 or refs[0].get('targetRevision') not in (DRAFT, revision):
-        raise ValueError('expected one Git values source at the draft or approved revision')
+    if len(refs) != 1 or refs[0].get('targetRevision') not in ('develop', DRAFT, revision):
+        raise ValueError('expected one Git values source at develop, draft, or approved revision')
+    # Produce the pinned, manual variant for maintenance/rollback only.
+    app['spec']['syncPolicy'].pop('automated', None)
     refs[0]['targetRevision'] = revision
     return app
 

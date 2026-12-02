@@ -1,6 +1,15 @@
 # Argo CD 기반 Karpenter 최초 배포 계획
 
-## 목표와 범위
+## 최초 설치 이후: controller values 자동 반영
+
+아래 최초 설치 계획은 고정 SHA `1109ff7`과 chart `1.15.1`의 수동 Sync로 검증했다(18개 Synced, Deployment 0/0). 후속 변경은 **controller의 Git values만 `develop` 추적·자동 Sync**한다. chart는 계속 `1.15.1`로 고정한다. `prune`, `selfHeal`, `allowEmpty`는 false다. 자동 삭제를 끄더라도 values 변경에 따른 Deployment·RBAC 수정은 적용될 수 있으므로 `develop` 쓰기 권한과 PR diff를 통제한다.
+
+- **전환:** 기존 Application은 자신을 관리하지 않는다. 머지만으로 추적 방식이 바뀌지 않는다. 머지 후 `homelab`/`argocd`에서 `applications/karpenter.yaml` 한 파일만 diff·승인·적용한다. 최초 등록의 `kubectl-create`가 `.spec.sources`를 소유해 server-side apply dry-run에서 충돌했다. 강제 덮어쓰기 대신 기존 고정 선언과 live `/spec` 일치를 JSON Patch `test`로 확인하고 Git targetRevision·automated 두 필드만 갱신한다(이 경로의 server dry-run 통과). `develop` tip의 실제 렌더와 controller replicas=0, NodePool·NodeClaim 부재를 재확인한다. `applications/` 전체 적용이나 workers 등록은 하지 않는다.
+- **검증:** Application이 Git revision을 develop의 실제 SHA로 해석하고 `Synced`인지 확인한다. 내용 차이가 없으면 새 Sync가 없어도 정상이다. 실제 자동 rollout은 이후 승인된 values 변경에서 검증한다. chart 버전 등 Application 자체의 수정은 별도 적용 대상이다.
+- **중단:** 예상하지 않은 대상이나 revision이면 Sync를 요청하지 않는다. 전환 후 이상이 있으면 진행 중 operation 유무를 확인하고 자동 Sync를 끈 뒤 `render-karpenter-application.py --revision <이전 승인 SHA>`로 수동 고정 선언을 복원한다. 선언 복원만으로 이미 적용된 리소스가 복구되는 것은 아니므로 diff 검토 후 필요한 수동 Sync를 결정한다.
+- **기동은 별도:** 이번 전환은 AWS 비용 US$0, 신규 AWS 자원 0개 범위다. controller IAM·인증, 검증된 private endpoint/CA, 별도 운영 승인이 준비될 때까지 replicas=0을 유지한다. workers·테스트 Pod는 자동화하지 않는다.
+
+## 최초 설치 당시 목표와 범위
 
 `homelab-infra`의 검토된 설정을 중앙 Argo CD가 가져와 Karpenter CRD·RBAC·Deployment를 **첫 수동 Sync**로 설치한다. PR 머지와 배포는 별개이며, 이번 설치 완료 기준은 controller `replicas=0` 상태의 리소스 확인까지다.
 
