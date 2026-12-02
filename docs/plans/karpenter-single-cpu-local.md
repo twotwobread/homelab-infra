@@ -1,72 +1,51 @@
-# K3s AWS Karpenter: 단일 CPU 워커 로컬 준비
+# K3s 단일 CPU 워커 설계·작업 계획
 
-## 범위와 현재 상태
+## 목표와 범위
 
-`9ab18de`에서 분기한 `feat/karpenter-k3s-setup`의 로컬 구현이다. 대상은 EKS가 아닌 `homelab`, 사용자 보고 K3s `v1.36.5+k3s1`이다. 이번 작업에서 서버 버전을 재조회하지 않았다. 과거 세션 로그는 열람하지 않았다.
+Karpenter가 서울 EC2 워커 1대를 생성하고, Tailscale/K3s 가입 → 테스트 Pod 배치·통신 → EC2/EBS/Tailscale 회수까지 완료하는 생명주기를 검증한다. EKS 전환, GPU, 동시 증설, 새 NAT Gateway/VPC endpoint/EIP 생성은 제외한다.
 
-- 기존 EC2가 두 AWSCURRENT를 읽고 EC2/EBS를 정리한 결과는 [이전 검증](../validation/worker-bootstrap-lifecycle.md)의 범위다. Karpenter 가입/회수 성공으로 해석하지 않는다.
-- notebook WSL의 `~/.kube/contexts/minipc-k3s.yaml`에서 `config get-contexts homelab`으로 context `homelab`, cluster `homelab-k3s`, namespace 미지정(기본 `default`)을 확인했다. kubeconfig 본문 출력/복사와 클러스터 API 호출은 하지 않았다.
-- controller는 `karpenter`, 테스트 Pod는 `karpenter-poc` namespace를 명시한다. minipc 원격 접근이 필요하면 Paseo만 사용한다.
-- 운영 IAM/클러스터 변경, 시크릿 조회/발행, EC2 생성은 하지 않았다. 과거 1대·60분·US$2 승인은 종료됐다.
+현재 구현 가능한 범위는 **controller 인증·bootstrap·회수의 선행 검증**이다. 이 문서는 미해결 사항을 통과한 뒤의 단계도 구분해 제시하며, 지금 유료 실험을 실행할 수 있다는 뜻은 아니다. [Argo CD 최초 배포](argocd-karpenter.md)와 별도 완료 기준을 갖는 후속 변경이다.
 
-## 구현한 파일
+## 현재 상태
 
-기준 위치: [`kubernetes/karpenter/`](../../kubernetes/karpenter/).
+- [Argo CD 설치 당시](../validation/argocd-install.md) 두 노드의 K3s `v1.36.5+k3s1`을 확인했다. 대상은 `homelab`이며 controller namespace는 `karpenter`, 테스트는 `karpenter-poc`이다. 문서 정리를 위한 라이브 재조회는 하지 않았다.
+- [기존 EC2 검증](../validation/worker-bootstrap-lifecycle.md)은 기존 worker profile로 두 AWSCURRENT 읽기와 EC2/EBS 정리까지다. Karpenter 등록·가입·회수의 증거는 아니다.
+- [저장된 구성](../../kubernetes/karpenter/)은 controller replicas=0, NodePool cpu=0/memory=0Gi, disruption budget=0이다. AMI/subnet/SG와 endpoint는 placeholder다. userData의 `/usr/local/libexec/homelab-worker-bootstrap`은 미구현 계약이며 `render-agent-config.py`는 비밀 없는 부분 설정만 생성한다.
+- 기존 로컬 검사에서 Helm/Kustomize 렌더, CRD 구조 검사, 메타데이터 양성 1·음성 5, userData 셸 구문을 확인했다. CEL/admission·IAM·실제 bootstrap은 검증하지 않았다. 재현은 저장소 루트의 `bash kubernetes/karpenter/check-local.sh`이며 필요 시 `HELM_BIN`을 지정한다. 공개 upstream 다운로드만 수행하고 PASS를 기대한다.
+- PR #16에서 제외한 별도 bootstrap/IAM 초안은 통합 기준이 아니다. 특히 시크릿 파일 저장 방식은 사용자 제약과 충돌하므로 그대로 채택하지 않는다.
 
-| 파일 | 내용과 한계 |
-| --- | --- |
-| `versions.json` | provider/core/chart/CRD 1.15.1, 소스 commit 및 관측한 OCI chart digest 고정. controller image digest, AMI, Tailscale 버전은 아직 미확정 |
-| `controller-values.yaml` | non-EKS endpoint 명시 자리, 서울 리전, EKS/ARC 비활성, controller IMDS 비활성, replicas=0. 인증 정보 없음 |
-| `workers/nodeclass.yaml` | Custom family, 기존 `homelab-k3s-worker-bootstrap` profile, IMDSv2 hop 1, 암호화 gp3 8GiB/DeleteOnTermination. AMI/subnet/SG는 의도적으로 미해결 ID |
-| `workers/nodepool.yaml` | 전용 workload taint, amd64/Linux/서울/on-demand/t3.small만 허용. 기본 cpu=0/memory=0Gi, disruption budget=0으로 생성/자발적 교체 차단 |
-| `tests/pod.yaml` | 기본 scheduler의 단일 pause Pod. 전용 pool selector/taint toleration만 사용, unregistered taint는 toleration하지 않음 |
-| `render-agent-config.py` | 비밀이 아닌 메타데이터로 AWS providerID와 최초 등록 taint, tailscale0/node-ip, max-pods=110 렌더. 토큰 없는 부분 설정이며 가입 프로그램이 아님 |
-| `check-local.sh`, `validate-local.py` | 공개 upstream 조회, Helm/Kustomize 렌더, CRD 구조 검사, 안전 기본값과 agent 메타데이터 양성/음성 테스트 |
+## 설계 결정
 
-“단일 CPU 워커”는 GPU 없는 워커 1대를 의미한다. 후보 `t3.small`은 2 vCPU/2GiB다. 실제 가격·가용성·DaemonSet 자원과 맞는지는 라이브 전 확인한다. NodePool cpu=2/memory=2Gi로 열어도 eventual consistency 때문에 엄격한 1대 한도가 되지는 않는다. Pod 하나, controller replica 하나와 별도 외부 감시/중단 수단이 함께 필요하다.
+- **upstream 우선:** [호환성 조사](aws-provider-k3s-feasibility.md)에 따라 provider/core/chart/CRD `1.15.1`을 사용한다. 고정값은 `versions.json`을 기준으로 하며 image digest·AMI·Tailscale 버전은 선행 검증에서 확정한다. 일반 AL2023 AMI를 선택하는 것만으로 K3s bootstrap이 완성되지 않는다.
+- **권한 분리:** controller provisioning 신원·권한은 워커와 분리한다. Custom EC2NodeClass는 기존 `homelab-k3s-worker-bootstrap` instanceProfile을 사용한다. controller가 worker OAuth/가입 토큰을 읽게 하지 않고, 온프레미스 인증에 IRSA/Pod Identity를 전제하지 않는다.
+- **가입 계약:** EC2별 `reusable=false`, `ephemeral=true`, `tag:k3s-worker` 키와 워커 전용 K3s 토큰만 사용한다. providerID는 `aws:///<AZ>/<instance-id>`, 최초 등록 taint는 `karpenter.sh/unregistered:NoExecute`다. 기존 CCM은 전역 비활성화하지 않는다. NodeClass와 실제 kubelet의 maxPods 등 자원 설정을 일치시킨다.
+- **비밀과 연결:** 시크릿 원문·kubeconfig를 출력/저장/커밋하거나 userData/인자에 넣지 않는다. Vault/K3s 비공개와 TLS 검증을 유지한다. 이 제약을 충족하는 가입 경로는 작업 2의 증명이 필요하다. 노출된 OAuth는 라이브 전에 폐기·교체하고 [발행 절차](../security/worker-bootstrap-secret-publish.md)를 별도 승인 범위로 수행할 것을 권고한다.
+- **한 대부터 검증:** 후보는 GPU 없는 `t3.small`(2 vCPU/2GiB), on-demand, 암호화 gp3 8GiB/DeleteOnTermination이다. CPU 한도 2로 열어도 eventual consistency 때문에 엄격한 1대 상한은 아니다. 추가 생성 감시와 외부 중단 수단 없이는 열지 않는다.
+- **회수 책임:** 첫 실험은 budget=0을 유지하고 명시적 NodeClaim 삭제로 Karpenter 종료 경로를 확인한다. Pod 제거만으로 자동 consolidation이 된다고 가정하지 않는다. 외부 종료 스크립트는 정상 회수의 대체 증거가 아니라 실패 대비 수단이다. Tailscale 삭제는 별도 책임이며 ephemeral 자동 만료만으로 완료 판정하지 않는다.
 
-## 아직 구현하지 않은 가입/인증 gate
+## 작업 계획
 
-현재 userData의 `/usr/local/libexec/homelab-worker-bootstrap`은 **AMI에 구현해야 하는 계약일 뿐 실제 제공 파일이 아니다.** 존재하지 않으면 실패한다. 일반 AL2023 AMI를 지정하는 것만으로 작동하지 않는다. 렌더 성공은 실행 가능한 bootstrap 완성을 뜻하지 않는다.
+현재 PR #16은 잠긴 구성과 로컬 검사를 제공한다. 아래 A/B는 독립적으로 리뷰할 수 있는 후속 구현 단위이며, C는 양쪽이 준비된 후의 단일 통합 실험이다. 각 단위의 계획 변경·구현·테스트는 같은 PR로 관리하고 작업별 하위 plan은 만들지 않는다.
 
-라이브 전 별도 구현/리뷰 사항:
+| 순서·선행 작업 | 결과물·변경 대상 | 지켜야 할 결정 | 완료·검증 기준 |
+| --- | --- | --- | --- |
+| A1. 인증 설계 | controller 인증 공급·갱신 경로 및 IAM 초안, `controller-values.yaml` | 최초 신원·실험 중 credential 수명·회수 권한을 정함. worker role 재사용 금지, PassRole 범위는 기존 worker role로 제한하는 방향 검토 | upstream 요구 권한과 대조, 비밀 없는 렌더·정책 검토 통과. 미확정이면 replicas=0 유지 |
+| A2. A1과 최초 배포 이후 | 승인된 IAM/auth 적용과 controller 기동 | endpoint/CA와 AWS 계정·서울 리전 확인, 노드 생성 한도 0 유지 | controller 정상 기동·인증 확인, NodeClaim 생성 없음. 실패 시 worker 단계로 진행하지 않음 |
+| B1. 가입 경로 선행 실험 | 메모리 기반 시크릿 전달·Tailscale 가입·K3s 기동 설계와 로컬 mock | 실제 비밀 대신 합성 입력 사용. argv/userData/로그/파일로 원문이 새지 않음. 재시작·실패 처리 포함 | 버전별 API/기동 방식 확인, 성공·실패 경로 검증. 불가능하면 제약 변경을 임의 결정하지 않고 실험 중단·대안 논의 |
+| B2. B1 이후 | bootstrap entrypoint와 AMI 입력, `workers/nodeclass.yaml`, agent 설정 | 버전/checksum, IMDSv2 hop 1, instance-id/AZ, tailscale0/IP, providerID·taint·kubelet 자원 일치 | 로컬 bootstrap 테스트·렌더 통과. AMI ID·root device·의존성과 기존 egress 확인. 유료 이미지 빌드가 필요하면 별도 승인 |
+| B3. B2와 병행 가능한 회수 준비 | 실행 ID 기반 외부 감시·종료 스크립트 및 Tailscale 삭제 경로 | AWS 계정/리전/실행 태그와 EC2/EBS/device ID를 대조. 기존 읽기 테스트 전용 종료 스크립트는 그대로 재사용하지 않음 | mock에서 무관한 자원 제외, 타이머·관리 credential 수명 검토, Tailscale 삭제 권한/담당자 확정. 미준비면 launch 금지 |
+| C1. A2/B2/B3 이후 | 단일 실험 입력과 NodeClass/NodePool 적용 | 실제 CNI·API SAN/CA·DNS/egress·minipc/pi 경로 확인. 비용/시간 승인 후에만 한도 변경과 테스트 Pod 적용 | profile/AMI/subnet/SG와 NodeClass Ready 확인. 생성 관찰·외부 타이머 준비 후 단일 NodeClaim만 추적 |
+| C2. C1 이후 | `tests/pod.yaml`과 승인된 통신 진단, 검증 기록 | 기본 scheduler, 전용 selector/taint. 기존 노드 변경 없이 검증 | NodeClaim Launched/Registered/Initialized, Node Ready, providerID 일치·CCM 이후 보존, 등록 taint 제거, Pod Running 및 DNS/양방향 Pod 통신 |
+| C3. 성공 또는 중단 조건 도달 | 수요 제거·한도 0·해당 NodeClaim 삭제 및 외부 잔존 정리 | 정상 회수까지 controller/IAM 유지. 지연 시 승인된 외부 종료 사용, finalizer 무조건 제거 금지 | Node/NodeClaim 삭제, EC2 terminated, 기록 EBS ID 삭제, Tailscale device 부재, node-password Secret/ENI/launch template 잔존과 타이머 확인 |
 
-1. 승인된 immutable AMI, K3s `v1.36.5+k3s1` 바이너리와 checksum, Tailscale 고정 버전 및 의존성. IMDSv2에서 instance-id/AZ를 얻고 Tailscale 가입 후 IP를 얻는다. 비밀 없는 agent 설정을 실제 기동 경로에 연결한다.
-2. 기존 profile로 서울의 두 Secrets Manager AWSCURRENT를 읽고, OAuth로 **해당 EC2만의** `reusable=false`, `ephemeral=true`, `tag:k3s-worker` 가입 키를 발급한다. 키를 미리 공유하거나 AWS에 발행하지 않는다.
-3. 원문 시크릿을 로그/디스크/인자/userData에 싣지 않는 메모리 전달 경로를 구현·검증한다. 일반 `tailscale up --auth-key=<원문>`이나 `k3s --token <원문>`은 사용하지 않는다. 프로세스 실패/예외/직렬 콘솔에도 본문이 나오지 않아야 한다. 이를 충족하는 Tailscale LocalAPI 및 K3s 기동 연결 방식은 아직 미구현이다.
-4. 워커 전용 토큰임을 발행 절차로 보장한다. 서버 토큰 대체 금지. K3s private endpoint의 CA/SAN 검증을 유지하고 Vault/K3s를 공개하지 않는다. TLS 우회 금지. 노출됐던 OAuth는 라이브 전 폐기·교체하고 승인된 별도 발행 절차로 AWSCURRENT를 갱신할 것을 권고한다.
-5. controller는 워커 profile/OAuth/가입 토큰을 쓰지 않는다. 온프레미스 AWS SDK 인증의 최초 신원과 단기 credential 공급·갱신 수단, 별도 provisioning role을 결정해야 한다. IRSA/Pod Identity를 전제하지 않는다. `PassRole`은 기존 워커 role에 한정하고 새 profile 관리 권한이 정말 필요한지 upstream 정책과 대조한다. IAM 정책/인증 배포는 이번 범위에 없다.
-6. Node Ready뿐 아니라 NodeClaim Registered/Initialized, providerID의 최초 값과 CCM reconciliation 이후 보존, unregistered taint 제거를 확인한다. 기존 노드 CCM을 전역 비활성화하지 않는다.
-7. EC2/EBS 외에 Tailscale device ID 기록·삭제 주체가 필요하다. ephemeral 자동 만료나 정상 종료 시 logout만 믿지 않는다. 현재 read-only Tailscale 도구와 auth_keys 전용 OAuth는 강제 기기 삭제 수단이 아니다. 별도로 승인된 관리 경로를 준비한다.
+**전체 완료:** C2의 가입·통신과 C3의 회수 증거를 같은 실행 ID로 연결한다. pause Pod Running만으로 통신 성공을 보고하지 않는다. 외부 강제 종료로만 정리했다면 정상 Karpenter 회수 성공이 아니다. 단일 생명주기 통과 이후에만 동시 증설을 별도로 논의한다.
 
-## 로컬 검증 재현
+## 미결정 사항과 진행 조건
 
-저장소 루트에서 실행한다. 사전 도구는 `kubectl`, Helm 3, Python 3 + PyYAML/jsonschema다. 공개 upstream만 다운로드하며 kubeconfig/API/AWS 자격 증명을 사용하지 않는다. 다운로드와 렌더 결과는 임시 디렉터리에만 두고 삭제한다.
+- **A1:** controller 최초 신원과 credential 공급 방식이 미확정이다. 안전한 공급·갱신과 회수 시점까지의 권한 확보를 비교해 결정한 뒤 구현한다.
+- **B1:** 시크릿 무저장 제약을 만족하는 Tailscale/K3s 기동·재시작 경로가 미검증이다. LocalAPI 등 후보를 버전별로 검토하고 mock으로 증명한다. 실패하면 live bootstrap으로 넘어가지 않는다.
+- **B2/B3:** immutable AMI·Tailscale 버전·네트워크 ID·image digest, 강제 Tailscale 삭제 경로를 확정해야 한다. 현재 read-only 도구와 auth_keys 전용 OAuth만으로 강제 기기 삭제가 가능하다고 가정하지 않는다.
+- **C1 승인 초안:** 이전 1대·60분·US$2 승인은 종료됐다. 기존 제안인 최대 동시 1대·45분·총 US$2는 서울 단가·T3 credit·트래픽·이미지 비용 확인 후 새 승인을 받을 초안이다. 실시간 비용 hard cap은 보장하지 않는다.
+- **C2/C3 중단 초안:** 10분 내 초기화/Ready/Pod Running 미달, 두 번째 생성 시도, 반복 교체, 인증/TLS 실패, 비밀 노출이면 수요 제거·한도 0·회수를 시작한다. 35분부터 정리하고 45분 전에 외부 타이머로 잔존 EC2를 종료하는 기준을 새 승인에 포함한다. 엄격한 1대 상한이 필수인데 강제 수단이 없다면 실행하지 않는다.
 
-```bash
-bash kubernetes/karpenter/check-local.sh
-# Helm 경로가 다르면 HELM_BIN=/absolute/path/to/helm 지정
-```
-
-옵션 `--version 1.15.1`로 OCI chart를 고정하고 `--kube-version 1.36.5`로 로컬 Helm capabilities를 지정한다. 후자는 실제 서버 버전 조회가 아니다. CRD는 고정 provider commit에서 읽는다. OCI chart digest는 `versions.json`과 대조한다.
-
-실행 결과:
-
-- Helm 3.17.3으로 controller 렌더 성공, 이미지 `public.ecr.aws/karpenter/controller:1.15.1`, replicas=0 확인.
-- Kustomize로 Namespace 2개, EC2NodeClass, NodePool, Pod 렌더 성공.
-- upstream v1 CRD의 JSON Schema 구조 검사 성공. CEL/admission/Kubernetes API 유효성 전체 검증은 **아님**.
-- providerID/taint 렌더 양성 1개, instance-id/AZ/IP/HTTP/credential 포함 URL 거부 음성 5개 성공.
-- userData `bash -n` 통과. 실제 entrypoint/시크릿 소비/가입을 실행하지 않음.
-- 첫 검사에서 Helm이 false 설정을 환경변수로 생략함을 발견해 `EKS_CONTROL_PLANE=false`, `ENABLE_ZONAL_SHIFT=false`를 env에도 명시한 뒤 재검증했다.
-
-## 다음 라이브 승인 제안 — 아직 승인/실행 아님
-
-모든 미구현 gate가 해결된 뒤 실제 서울 가격과 기존 네트워크 과금 경로를 확인하고 다음 조건으로 **새 승인**을 요청한다.
-
-- 범위: 기존 서울 VPC/subnet/SG/profile 사용, on-demand `t3.small` 최대 동시 1대, gp3 8GiB 1개. 신규 NAT Gateway/VPC endpoint/EIP 등 생성 금지. T3 credit mode와 추가 과금 위험도 확인한다.
-- 제안 상한: 최대 45분, 총 US$2. 실제 단가 검토 전 실행 승인 요청으로 확정하지 않는다. AWS 청구 지연 때문에 US$2를 실시간 기술적 hard cap으로 보장하지 않는다.
-- 중단: 최초 생성 후 10분 안에 Registered/Initialized/Ready/Pod Running 미달, 2번째 생성 시도, 반복 교체, 인증/TLS 실패 또는 시크릿 로그 노출이면 즉시 실험 중단. 35분부터 회수, 45분 전에 외부 독립 타이머로 남은 실행 EC2 종료.
-- 중단 순서: 테스트 Pod 제거 → NodePool 한도를 0으로 차단 → 재시도/추가 NodeClaim 감시 → 해당 NodeClaim의 정상 삭제. controller/IAM은 종료 완료까지 유지한다. `disruption.budgets=0` 때문에 수요 제거만으로 자동 회수되지 않으며 최초 PoC는 명시적 NodeClaim 삭제를 사용한다.
-- fallback: 정상 삭제가 지연되면 승인된 실행 태그·instance ID를 대조한 외부 종료 절차를 사용한다. finalizer를 무조건 제거하지 않는다. 이전 읽기 테스트 전용 종료 스크립트는 태그가 다르므로 재사용하지 않는다.
-- 정리 완료: EC2 `terminated`, 사전 기록 EBS ID 삭제, NodeClaim/Node 삭제, Tailscale device ID 삭제/부재, K3s node-password Secret·ENI·launch template 등 잔존 자원 및 외부 타이머 확인. Tailscale 잔존은 완료가 아니다.
-- 성공: 단일 NodeClaim Registered/Initialized, Node Ready와 providerID, 테스트 Pod 배치, 기존 노드와 DNS/Pod 양방향 통신, EC2/EBS/Tailscale 회수 증거까지 확보. **이후에만** 동시 증설을 별도 승인한다.
+이 문서 정리는 위 미결정 사항의 해결이나 운영 변경 승인이 아니다. notebook WSL의 지정 kubeconfig/context를 사용하고, minipc 호스트 접근이 필요하면 Paseo만 사용한다.
