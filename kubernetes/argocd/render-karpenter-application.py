@@ -12,14 +12,22 @@ import re
 import yaml
 
 
+DRAFT = "REPLACE_WITH_APPROVED_COMMIT_SHA"
+
+
+def full_sha(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"[0-9a-f]{40}", value)) and value != "0" * 40
+
+
 def render(revision):
-    if not re.fullmatch(r"[0-9a-f]{40}", revision) or revision == "0" * 40:
+    if not full_sha(revision):
         raise ValueError("expected a nonzero full lowercase Git commit SHA")
     path = Path(__file__).resolve().parent / "applications/karpenter.yaml"
     app = yaml.safe_load(path.read_text())
-    for source in app["spec"]["sources"]:
-        if source.get("ref") == "values":
-            source["targetRevision"] = revision
+    refs = [source for source in app['spec']['sources'] if source.get('ref') == 'values']
+    if len(refs) != 1 or refs[0].get('targetRevision') not in (DRAFT, revision):
+        raise ValueError('expected one Git values source at the draft or approved revision')
+    refs[0]['targetRevision'] = revision
     return app
 
 
