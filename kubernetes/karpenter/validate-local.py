@@ -5,6 +5,7 @@ Requires PyYAML and jsonschema. JSON Schema checks do not evaluate Kubernetes CE
 No AWS/Kubernetes requests and no secret reads.
 """
 import importlib.util
+import json
 from pathlib import Path
 import sys
 
@@ -39,13 +40,18 @@ assert pod["automountServiceAccountToken"] is False
 
 controller = list(yaml.safe_load_all((root / "controller.yaml").read_text()))
 deployment = next(x for x in controller if x and x["kind"] == "Deployment")
-assert deployment["spec"]["replicas"] == 0
+assert deployment["spec"]["replicas"] == 1
 container = deployment["spec"]["template"]["spec"]["containers"][0]
-assert container["image"] == "public.ecr.aws/karpenter/controller:1.15.1"
+lock = json.loads(Path(__file__).with_name('versions.json').read_text())
+assert container['image'] == lock['controllerImage'] + '@' + lock['controllerImageDigest']
 env = {v["name"]: v.get("value") for v in container["env"]}
 assert env["AWS_REGION"] == "ap-northeast-2"
 assert env["AWS_EC2_METADATA_DISABLED"] == "true"
-assert env["CLUSTER_ENDPOINT"].startswith("https://")
+refs = {v['name']: v.get('valueFrom') for v in container['env']}
+assert len(refs) == len(container['env']), 'duplicate controller env'
+assert refs['CLUSTER_ENDPOINT'] == {'configMapKeyRef': {'name': 'karpenter-controller-config', 'key': 'CLUSTER_ENDPOINT'}}
+for key in ('AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN'):
+    assert refs[key] == {'secretKeyRef': {'name': 'karpenter-controller-aws', 'key': key}}
 assert env["EKS_CONTROL_PLANE"] == "false"
 assert env["ENABLE_ZONAL_SHIFT"] == "false"
 assert not any(x and x["kind"] == "Secret" for x in objects + controller)

@@ -6,7 +6,7 @@
   "chartDigest": "sha256:5cbfa7669966457b42de2d52f7c4b743324603275af0d9343369cfd7da7c769b",
   "k3sVersion": "v1.36.5+k3s1",
   "controllerImage": "public.ecr.aws/karpenter/controller:1.15.1",
-  "controllerImageDigest": null,
+  "controllerImageDigest": "sha256:8314ff9c6bca66372031e80532c18025bbe6d34eae2443849d9ff02796fb09c8",
   "bootstrapAMI": null,
   "tailscaleVersion": null
 }
