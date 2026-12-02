@@ -1,0 +1,46 @@
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: homelab-cpu-poc
+spec:
+  template:
+    metadata:
+      labels:
+        homelab.local/workload: karpenter-cpu-poc
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: homelab-cpu-poc
+      taints:
+        - key: homelab.local/experiment
+          value: karpenter-cpu-poc
+          effect: NoSchedule
+      requirements:
+        - key: kubernetes.io/arch
+          operator: In
+          values: [amd64]
+        - key: kubernetes.io/os
+          operator: In
+          values: [linux]
+        - key: node.kubernetes.io/instance-type
+          operator: In
+          values: [t3.small]
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: [on-demand]
+        - key: topology.kubernetes.io/region
+          operator: In
+          values: [ap-northeast-2]
+      expireAfter: Never
+      terminationGracePeriod: 5m
+  # CLOSED by default. After separate approval: cpu=2, memory=2Gi.
+  # Eventual-consistency limits are NOT a hard one-instance/cost guarantee.
+  limits:
+    cpu: "0"
+    memory: 0Gi
+  disruption:
+    consolidationPolicy: WhenEmpty
+    consolidateAfter: 60s
+    budgets:
+      - nodes: "0"

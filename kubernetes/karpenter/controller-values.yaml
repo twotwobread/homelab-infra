@@ -1,0 +1,49 @@
+# Render only with upstream chart AND CRDs version 1.15.1.
+# No AWS credentials are included. Authentication design is an approval gate.
+replicas: 0
+serviceAccount:
+  name: karpenter-controller
+  annotations: {}
+controller:
+  image:
+    tag: 1.15.1
+    # Clear the source chart's older default digest; resolve release digest before live.
+    digest: ""
+  env:
+    - name: AWS_REGION
+      value: ap-northeast-2
+    - name: AWS_DEFAULT_REGION
+      value: ap-northeast-2
+    - name: AWS_EC2_METADATA_DISABLED
+      value: "true"
+    # The chart omits false settings; make non-EKS intent explicit in the Pod.
+    - name: EKS_CONTROL_PLANE
+      value: "false"
+    - name: ENABLE_ZONAL_SHIFT
+      value: "false"
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+settings:
+  clusterName: homelab
+  # Must replace with the verified private TLS endpoint. Not an EKS lookup.
+  clusterEndpoint: https://REPLACE_PRIVATE_K3S_ENDPOINT:6443
+  eksControlPlane: false
+  enableZonalShift: false
+  interruptionQueue: ""
+  featureGates:
+    reservedCapacity: false
+    nodeRepair: false
+nodeSelector:
+  kubernetes.io/os: linux
+  node-role.kubernetes.io/control-plane: "true"
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+  - key: CriticalAddonsOnly
+    operator: Exists
+topologySpreadConstraints: []

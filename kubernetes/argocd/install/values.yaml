@@ -1,0 +1,67 @@
+# Bootstrap release is Helm-owned; do not simultaneously self-manage it with Argo CD.
+global:
+  nodeSelector:
+    kubernetes.io/os: linux
+    kubernetes.io/hostname: minipc
+crds:
+  install: true
+  keep: true
+configs:
+  cm:
+    # No local password handling during bootstrap. OIDC is a separate follow-up.
+    admin.enabled: false
+    users.anonymous.enabled: false
+    exec.enabled: false
+  params:
+    server.insecure: false
+  rbac:
+    policy.default: ""
+    policy.csv: ""
+dex:
+  enabled: false
+notifications:
+  enabled: false
+controller:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+server:
+  replicas: 1
+  service:
+    type: ClusterIP
+  ingress:
+    enabled: false
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+repoServer:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+redis:
+  enabled: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+applicationSet:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
