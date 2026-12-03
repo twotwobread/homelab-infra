@@ -1,15 +1,24 @@
 # Render only with upstream chart AND CRDs version 1.15.1.
-# No AWS credentials are included. Authentication design is an approval gate.
-replicas: 0
+# Provision the controller-only runtime inputs in karpenter before merging.
+replicas: 1
 serviceAccount:
   name: karpenter-controller
   annotations: {}
 controller:
   image:
     tag: 1.15.1
-    # Clear the source chart's older default digest; resolve release digest before live.
-    digest: ""
+    digest: sha256:8314ff9c6bca66372031e80532c18025bbe6d34eae2443849d9ff02796fb09c8
   env:
+    # Use only a dedicated controller STS session; no worker or operator credentials.
+    - name: AWS_ACCESS_KEY_ID
+      valueFrom:
+        secretKeyRef: {name: karpenter-controller-aws, key: AWS_ACCESS_KEY_ID}
+    - name: AWS_SECRET_ACCESS_KEY
+      valueFrom:
+        secretKeyRef: {name: karpenter-controller-aws, key: AWS_SECRET_ACCESS_KEY}
+    - name: AWS_SESSION_TOKEN
+      valueFrom:
+        secretKeyRef: {name: karpenter-controller-aws, key: AWS_SESSION_TOKEN}
     - name: AWS_REGION
       value: ap-northeast-2
     - name: AWS_DEFAULT_REGION
@@ -29,8 +38,7 @@ controller:
       memory: 1Gi
 settings:
   clusterName: homelab
-  # Must replace with the verified private TLS endpoint. Not an EKS lookup.
-  clusterEndpoint: https://REPLACE_PRIVATE_K3S_ENDPOINT:6443
+  clusterEndpoint: https://172.30.1.70:6443
   eksControlPlane: false
   enableZonalShift: false
   interruptionQueue: ""
