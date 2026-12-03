@@ -2,6 +2,8 @@
 
 ## Controller 1개 기동: 이번 변경의 머지 조건
 
+**상시 운영 설계로 갱신:** 아래 고정 STS Secret은 PR 초안의 동작 설명이며 채택할 운영 방식이 아니다. [Roles Anywhere 조사·설계](karpenter-controller-roles-anywhere.md)의 사설 CA·자동 갱신 조건을 확인하고 static 환경변수를 교체하기 전에는 머지하지 않는다.
+
 자동 Sync 전환 뒤 첫 rollout은 controller만 대상으로 한다. chart 1.15.1의 release 이미지 digest를 고정하고 Git values의 replicas를 1로 바꾼다. workers Application·NodePool·테스트 Pod는 추가하지 않는다.
 
 - K3s endpoint는 `homelab` context와 동일한 `https://172.30.1.70:6443`을 chart values에 선언한다. 별도 endpoint ConfigMap은 필요 없다. 워커에서의 사설 경로·TLS 검증은 워커 실험의 별도 조건이다. `karpenter` namespace에 별도 controller 전용 STS 세션이 `karpenter-controller-aws` Secret의 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`으로 공급되어야 한다. 이 단기 세션 방식은 제안이며, 공급·갱신·만료 전 Pod 재기동 책임을 정하기 전에는 머지하지 않는다. 워커 profile·관리자 세션 재사용이나 원문 Git/로그/인자 전달은 금지한다. Secret을 통한 공급이 승인되지 않으면 대체 인증 경로를 먼저 결정한다.
