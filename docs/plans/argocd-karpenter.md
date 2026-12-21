@@ -1,5 +1,7 @@
 # Argo CD 기반 Karpenter 최초 배포 계획
 
+후속 기동 기준: [controller 상시 인증 실험 Phase 0–8](karpenter-controller-roles-anywhere.md). 수동 STS Secret을 사용하는 초안은 배포하지 않는다.
+
 ## 최초 설치 이후: controller values 자동 반영
 
 아래 최초 설치 계획은 고정 SHA `1109ff7`과 chart `1.15.1`의 수동 Sync로 검증했다(18개 Synced, Deployment 0/0). 후속 변경은 **controller의 Git values만 `develop` 추적·자동 Sync**한다. chart는 계속 `1.15.1`로 고정한다. `prune`, `selfHeal`, `allowEmpty`는 false다. 자동 삭제를 끄더라도 values 변경에 따른 Deployment·RBAC 수정은 적용될 수 있으므로 `develop` 쓰기 권한과 PR diff를 통제한다.
