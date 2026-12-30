@@ -34,5 +34,16 @@ node_modules/
 .terraform/
 *.tfstate
 *.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfplan
+*.tfplan.*
+*.tfbackend
+.terraform.tfstate.lock.info
+.terraformrc
+terraform.rc
+crash.log
+crash.*.log
+/terraform/.local/
 .DS_Store
 Thumbs.db
