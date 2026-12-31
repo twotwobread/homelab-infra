@@ -1,0 +1,18 @@
+[Unit]
+Description=Single CPU PoC worker
+After=network-online.target tailscaled.service
+Wants=network-online.target
+Requires=tailscaled.service
+RequiresMountsFor=/etc/rancher/node /var/lib/kubelet /var/lib/tailscale /run/homelab-agent/agent/containerd
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=simple
+ExecStart=/usr/local/libexec/homelab-worker.py
+Restart=on-failure
+RestartSec=15
+Delegate=yes
+KillMode=process
+LimitCORE=0
+UMask=0077
