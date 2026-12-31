@@ -19,3 +19,5 @@ AI Homelab의 온프레미스 K3s 클러스터와 AWS 연동을 관리하는 저
 기여할 때는 [작업 흐름](.harness/workflow.md)과 [문서 관리 규칙](.harness/documentation.md)을 참고하세요.
 
 [단일 CPU 워커 시험](docs/plans/karpenter-single-cpu-local.md)은 가입·회수 도구와 제한된 시험용 IAM 정책을 포함합니다. 기본 구성은 EC2 생성을 차단합니다. [실환경 검증 기록](docs/validation/karpenter-cpu-worker.md)에서 Pod 수요에 따른 생성과 가입, 양방향 통신 및 회수 결과를 확인할 수 있습니다.
+
+[CPU 자동 증설 실험 절차](kubernetes/karpenter/autoscale/README.md)와 [실험 결과](docs/validation/karpenter-cpu-autoscale.md)에서 HPA의 복제본 조절과 Karpenter의 EC2 가입·회수를 확인할 수 있습니다. 서비스 풀은 비활성 설계로 유지합니다.
