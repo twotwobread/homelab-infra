@@ -4,9 +4,9 @@
 
 Karpenter가 서울 EC2 워커 1대를 생성하고, Tailscale/K3s 가입 → 테스트 Pod 배치·통신 → EC2/EBS/Tailscale 회수까지 완료하는 생명주기를 검증한다. EKS 전환, GPU, 동시 증설, 새 NAT Gateway/VPC endpoint/EIP 생성은 제외한다.
 
-현재 구현 가능한 범위는 **controller 인증·bootstrap·회수의 선행 검증**이다. 이 문서는 미해결 사항을 통과한 뒤의 단계도 구분해 제시하며, 지금 유료 실험을 실행할 수 있다는 뜻은 아니다. [Argo CD 최초 배포](argocd-karpenter.md)와 별도 완료 기준을 갖는 후속 변경이다.
+[실환경 검증 기록](../validation/karpenter-cpu-worker.md)에 2026-12-31 단일 워커 시험 결과를 정리했다. 아래는 시험 전 계획과 재실행 조건이다. 임시 AMI와 권한은 회수했으며 재실행에는 별도 승인이 필요하다.
 
-## 현재 상태
+## 시험 전 상태
 
 - 2026-12-31 homelab의 두 노드는 K3s v1.36.5+k3s1 Ready였다. karpenter 네임스페이스에 컨트롤러 한 개가 Ready였고 NodePool, EC2NodeClass, NodeClaim은 없었다. 테스트 네임스페이스 karpenter-poc은 미생성 상태였다.
 - [기존 EC2 검증](../validation/worker-bootstrap-lifecycle.md)은 기존 worker profile로 두 AWSCURRENT 읽기와 EC2/EBS 정리까지다. Karpenter 등록·가입·회수의 증거는 아니다.
@@ -40,9 +40,9 @@ Karpenter가 서울 EC2 워커 1대를 생성하고, Tailscale/K3s 가입 → �
 
 **전체 완료:** C2의 가입·통신과 C3의 회수 증거를 같은 실행 ID로 연결한다. pause Pod Running만으로 통신 성공을 보고하지 않는다. 외부 강제 종료로만 정리했다면 정상 Karpenter 회수 성공이 아니다. 단일 생명주기 통과 이후에만 동시 증설을 별도로 논의한다.
 
-## 미결정 사항과 진행 조건
+## 재실행 조건
 
-- **A1** — [컨트롤러 인증 검증](../validation/karpenter-controller-roles-anywhere.md)은 조회 범위다. [시험용 정책](../../terraform/aws/cpu_worker.tf)은 기본 비활성이다. 활성화 전 아래 검증 제약을 해결한다.
+- **A1** — [컨트롤러 인증 검증](../validation/karpenter-controller-roles-anywhere.md)은 조회 범위다. [시험용 정책](../../terraform/aws/cpu_worker.tf)은 기본 비활성이다. 실행 태그를 강제하며 RunInstances에는 인스턴스 유형과 프로필을 필수로 요구한다. CreateFleet과 TerminateInstances에서는 두 조건 키가 있는 경우에 값을 대조한다.
 - **B1** — 로컬 합성 입력 검사와 실제 AMI에서의 계정·인증·파일 쓰기 검사를 구분한다. 단일 실행에서 가입과 회수까지 연결하기 전에는 자동 확장 완료로 판정하지 않는다.
 - **B2/B3:** immutable AMI·Tailscale 버전·네트워크 ID·image digest, 강제 Tailscale 삭제 경로를 확정해야 한다. 현재 read-only 도구와 auth_keys 전용 OAuth만으로 강제 기기 삭제가 가능하다고 가정하지 않는다.
 - **C1** — 단일 워커 시험은 서울 t3.small 한 대 목표, gp3 8GiB, 45분 이내, 총 US$2 기준이다. 운영 시점마다 적용 가능한 승인을 확인한다. 별도 AMI 빌더와 스냅샷은 이 범위에 포함되지 않는다. 수량과 청구액의 하드캡은 보장되지 않는다.
