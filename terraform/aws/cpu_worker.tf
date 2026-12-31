@@ -90,8 +90,17 @@ resource "aws_iam_role_policy" "cpu_worker" {
         equals    = local.worker_owned
       },
       {
+        # CreateFleet checks may omit launch-template attributes. The
+        # corresponding RunInstances permission still requires both values.
+        sid       = "FleetWorker"
+        actions   = ["ec2:CreateFleet"]
+        resources = [local.worker_vm]
+        equals    = local.worker_requested
+        extra     = { StringEqualsIfExists = local.worker_instance }
+      },
+      {
         sid       = "LaunchWorker"
-        actions   = local.worker_launch
+        actions   = ["ec2:RunInstances"]
         resources = [local.worker_vm]
         equals    = merge(local.worker_requested, local.worker_instance)
       },
@@ -118,7 +127,8 @@ resource "aws_iam_role_policy" "cpu_worker" {
         sid       = "TerminateWorker"
         actions   = ["ec2:TerminateInstances"]
         resources = [local.worker_vm]
-        equals    = merge(local.worker_owned, local.worker_instance)
+        equals    = local.worker_owned
+        extra     = { StringEqualsIfExists = local.worker_instance }
         cleanup   = true
       },
       {

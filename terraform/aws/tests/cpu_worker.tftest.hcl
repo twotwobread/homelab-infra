@@ -35,11 +35,25 @@ run "approved" {
   }
   assert {
     condition = alltrue([for s in jsondecode(aws_iam_role_policy.cpu_worker["controller"].policy).Statement :
-      s.Condition.StringEquals["ec2:InstanceType"] == "t3.small" &&
-      s.Condition.StringEquals["ec2:InstanceProfile"] == "arn:aws:iam::579138739082:instance-profile/homelab-k3s-worker-bootstrap"
+      length(s.Action) == 1 &&
+      (s.Action[0] == "ec2:RunInstances" ? (
+        s.Condition.StringEquals["ec2:InstanceType"] == "t3.small" &&
+        s.Condition.StringEquals["ec2:InstanceProfile"] == "arn:aws:iam::579138739082:instance-profile/homelab-k3s-worker-bootstrap"
+        ) : (
+        contains(["ec2:CreateFleet", "ec2:TerminateInstances"], s.Action[0]) &&
+        s.Condition.StringEqualsIfExists["ec2:InstanceType"] == "t3.small" &&
+        s.Condition.StringEqualsIfExists["ec2:InstanceProfile"] == "arn:aws:iam::579138739082:instance-profile/homelab-k3s-worker-bootstrap" &&
+        !can(s.Condition.StringEquals["ec2:InstanceType"]) && !can(s.Condition.StringEquals["ec2:InstanceProfile"])
+      ))
       if contains(s.Resource, "arn:aws:ec2:ap-northeast-2:579138739082:instance/*") && !contains(s.Action, "ec2:CreateTags")
     ])
-    error_message = "Only the approved instance and profile are allowed."
+    error_message = "Require both attributes on RunInstances and enforce supplied values for fleet and termination."
+  }
+  assert {
+    condition = toset(flatten([for s in jsondecode(aws_iam_role_policy.cpu_worker["controller"].policy).Statement : s.Action
+      if contains(s.Resource, "arn:aws:ec2:ap-northeast-2:579138739082:instance/*") && !contains(s.Action, "ec2:CreateTags")
+    ])) == toset(["ec2:RunInstances", "ec2:CreateFleet", "ec2:TerminateInstances"])
+    error_message = "All three instance actions must be present."
   }
   assert {
     condition = alltrue([for s in jsondecode(aws_iam_role_policy.cpu_worker["controller"].policy).Statement :
