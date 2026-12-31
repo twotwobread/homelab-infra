@@ -44,6 +44,8 @@ controller:
     limits:
       memory: 1Gi
 settings:
+  # The organization restricts public Pricing endpoints. Use bundled on-demand prices.
+  isolatedVPC: true
   clusterName: homelab
   clusterEndpoint: https://172.30.1.70:6443
   eksControlPlane: false

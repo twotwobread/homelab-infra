@@ -68,3 +68,9 @@ MiniPC의 인증된 Paseo 터미널에서 K3s 내부 default context, karpenter�
 ### 16시 30분 KST 연속 인증
 
 첫 세션의 07:30:04 UTC 만료 뒤 07:30:08에 동일한 SDK 캐시와 프로세스로 다른 일련번호의 인증서를 읽어 새로운 세션을 발급받았다. 새 만료 시각은 07:45:07이고 서울 가용 영역 4개 재조회에 성공했다. 진단 Pod UID 불변, 재시작 0회다. 컨트롤러 자체의 동작과 장기 관찰은 병합 후 별도로 판정한다.
+
+### 최초 배포와 조회 범위 수정
+
+#23 병합 SHA 380ecd7로 Argo CD Synced/Healthy, 컨트롤러 1/1과 워커 리소스 0개를 확인했다. 시험 AWS 리소스 4개와 시험 Pod, 인증서, Secret, Issuer, 시험 계정 및 관련 Kubernetes RBAC를 회수했다. 시험 leaf 4개를 Vault에서 폐기했다. 시험 CA와 마운트는 보존했다.
+
+최초 Pod에서 IAM ListInstanceProfiles 권한 부족과 조직 정책의 Pricing GetProducts 거부가 반복됐다. 1.15.5 소스에서 isolatedVPC 설정이 [프로필 정리 컨트롤러 등록](https://github.com/aws/karpenter-provider-aws/blob/v1.15.5/pkg/controllers/controllers.go)과 [온디맨드 가격 갱신](https://github.com/aws/karpenter-provider-aws/blob/v1.15.5/pkg/providers/pricing/pricing.go)을 건너뛰는 것을 확인했다. 이 설정을 활성화하고 Pricing 허용도 제거한다. 따라서 기본 제공 온디맨드 가격이 오래될 수 있다. 추후 워커 실험 전 가격과 인스턴스 프로필 관리 방식을 별도로 검토한다.

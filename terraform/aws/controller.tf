@@ -62,10 +62,6 @@ resource "aws_iam_role_policy" "controller" {
       ]
       Resource  = "*"
       Condition = { StringEquals = { "aws:RequestedRegion" = "ap-northeast-2" } }
-      }, {
-      Effect   = "Allow"
-      Action   = ["pricing:GetProducts"]
-      Resource = "*"
     }]
   })
 }
