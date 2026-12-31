@@ -10,7 +10,7 @@ Karpenter가 서울 EC2 워커 1대를 생성하고, Tailscale/K3s 가입 → �
 
 - 2026-12-31 homelab의 두 노드는 K3s v1.36.5+k3s1 Ready였다. karpenter 네임스페이스에 컨트롤러 한 개가 Ready였고 NodePool, EC2NodeClass, NodeClaim은 없었다. 테스트 네임스페이스 karpenter-poc은 미생성 상태였다.
 - [기존 EC2 검증](../validation/worker-bootstrap-lifecycle.md)은 기존 worker profile로 두 AWSCURRENT 읽기와 EC2/EBS 정리까지다. Karpenter 등록·가입·회수의 증거는 아니다.
-- [저장된 구성](../../kubernetes/karpenter/)의 NodePool은 cpu=0/memory=0Gi이고 자발적 회수 예산도 0이다. AMI·subnet·SG는 미확정이다. [워커 가입 도구](../../kubernetes/karpenter/bootstrap/README.md)와 [회수 감시 도구](../../kubernetes/karpenter/guard/README.md)는 별도 설치가 필요하다.
+- [저장된 구성](../../kubernetes/karpenter/)의 NodePool은 cpu=0/memory=0Gi이고 자발적 회수 예산도 0이다. AMI·subnet·SG는 미확정이다. [이미지 준비](../../kubernetes/karpenter/image/README.md), [워커 가입 도구](../../kubernetes/karpenter/bootstrap/README.md)와 [회수 감시 도구](../../kubernetes/karpenter/guard/README.md)는 별도 설치가 필요하다.
 - 기존 로컬 검사에서 Helm/Kustomize 렌더, CRD 구조 검사, 메타데이터 양성 1·음성 5, userData 셸 구문을 확인했다. CEL/admission·IAM·실제 bootstrap은 검증하지 않았다. 재현은 저장소 루트의 `bash kubernetes/karpenter/check-local.sh`이며 필요 시 `HELM_BIN`을 지정한다. 공개 upstream 다운로드만 수행하고 PASS를 기대한다.
 - PR #16에서 제외한 별도 bootstrap/IAM 초안은 통합 기준이 아니다. 특히 시크릿 파일 저장 방식은 사용자 제약과 충돌하므로 그대로 채택하지 않는다.
 
