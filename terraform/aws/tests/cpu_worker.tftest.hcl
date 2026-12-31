@@ -44,10 +44,18 @@ run "approved" {
   assert {
     condition = alltrue([for s in jsondecode(aws_iam_role_policy.cpu_worker["controller"].policy).Statement :
       try(s.Condition.StringEquals["aws:RequestTag/HomelabRun"], s.Condition.StringEquals["aws:ResourceTag/HomelabRun"]) == var.cpu_worker.run &&
-      try(s.Condition.StringEquals["aws:RequestTag/karpenter.sh/nodepool"], s.Condition.StringEquals["aws:ResourceTag/karpenter.sh/nodepool"]) == "homelab-cpu-poc"
+      try(s.Condition.StringEquals["aws:RequestTag/HomelabPool"], s.Condition.StringEquals["aws:ResourceTag/HomelabPool"]) == "homelab-cpu-poc" &&
+      try(s.Condition.StringEquals["aws:RequestTag/HomelabExperiment"], s.Condition.StringEquals["aws:ResourceTag/HomelabExperiment"]) == "karpenter-single-cpu" &&
+      try(s.Condition.StringEquals["aws:RequestTag/kubernetes.io/cluster/homelab"], s.Condition.StringEquals["aws:ResourceTag/kubernetes.io/cluster/homelab"]) == "owned" &&
+      try(s.Condition.StringEquals["aws:RequestTag/karpenter.k8s.aws/ec2nodeclass"], s.Condition.StringEquals["aws:ResourceTag/karpenter.k8s.aws/ec2nodeclass"]) == "homelab-cpu-poc" &&
+      toset(try(s.Condition.StringEquals["aws:RequestTag/karpenter.sh/nodepool"], s.Condition.StringEquals["aws:ResourceTag/karpenter.sh/nodepool"])) == toset(["homelab-cpu-poc", ""])
       if !contains(["LaunchInputs", "PassWorkerRole"], s.Sid)
     ])
-    error_message = "Require exact ownership and run identity."
+    error_message = "Enforce a fixed trial pool. Require the Karpenter pool tag even when the synthetic value is empty."
+  }
+  assert {
+    condition     = length(aws_iam_role_policy.cpu_worker["controller"].policy) + length(aws_iam_role_policy.controller["controller"].policy) <= 10240
+    error_message = "All managed inline policies together must fit the IAM role limit."
   }
 }
 

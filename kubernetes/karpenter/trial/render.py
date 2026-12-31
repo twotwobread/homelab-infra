@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Render a closed CPU trial. No Kubernetes or AWS API access."""
+import argparse
+from datetime import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+POOL = "homelab-cpu-poc"
+IMAGE = "docker.io/library/busybox:1.37@sha256:aa0fa572d0630601cc88d8f42cd617c4703cef2448bef4a1dbfdcd7c64c39e8a"
+# Only consume the reviewed, immutable launch and test definitions.
+REVIEWED = {
+    "workers/nodeclass.yaml": "50c7bbc5bb06f83430e9260c191f42e5d721ce4849856fe42b83b07912bab635",
+    "workers/nodepool.yaml": "4320224806205882a4d82083dc61b8ebccea1ae744d65dc88bd0f832e4899440",
+    "tests/pod.yaml": "f4b8d49473471fa42cc1f890e31a52e72e9abd9ee94f26aef4840484b66cb8fa",
+}
+
+
+def template(key, run):
+    raw = (ROOT / key).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != REVIEWED[key]:
+        raise ValueError("review amended trial templates before use")
+    obj = yaml.safe_load(raw)
+    obj["metadata"]["labels"] = {"homelab.local/run": run}
+    return obj
+
+
+def render(ami, subnet, sg, run):
+    for prefix, value in (("ami", ami), ("subnet", subnet), ("sg", sg)):
+        if not re.fullmatch(prefix + "-[0-9a-f]{17}", value) or value.endswith("0" * 17):
+            raise ValueError("invalid launch identifier")
+    match = re.fullmatch(r"cpu-([0-9]{8}T[0-9]{6}Z)-[0-9a-f]{8}", run)
+    if not match:
+        raise ValueError("invalid CPU run ID")
+    datetime.strptime(match[1], "%Y%m%dT%H%M%SZ")
+    nodeclass = template("workers/nodeclass.yaml", run)
+    spec = nodeclass["spec"]
+    spec["amiSelectorTerms"] = [{"id": ami}]
+    spec["subnetSelectorTerms"] = [{"id": subnet}]
+    spec["securityGroupSelectorTerms"] = [{"id": sg}]
+    spec["blockDeviceMappings"][0]["deviceName"] = "/dev/sda1"
+    spec["tags"] = {"HomelabRun": run, "HomelabPool": POOL,
+                    "HomelabExperiment": "karpenter-single-cpu"}
+
+    pool = template("workers/nodepool.yaml", run)
+    pool["spec"]["limits"] = {"cpu": "0", "memory": "0Gi"}
+    pool["spec"]["disruption"]["budgets"] = [{"nodes": "0"}]
+    pool["spec"]["template"]["metadata"]["labels"]["homelab.local/run"] = run
+
+    pod = template("tests/pod.yaml", run)
+    spec = pod["spec"]
+    spec["nodeSelector"].update({"kubernetes.io/os": "linux", "kubernetes.io/arch": "amd64",
+                                 "homelab.local/run": run})
+    spec["enableServiceLinks"] = False
+    spec["securityContext"].update(runAsGroup=65534, fsGroup=65534)
+    spec["volumes"] = [{"name": "web", "emptyDir": {"medium": "Memory", "sizeLimit": "1Mi"}}]
+    server, = spec["containers"]
+    server.update(name="http", image=IMAGE,
+                  command=["/bin/sh", "-ec"],
+                  args=['echo "$RUN_ID" > /tmp/index.html; exec httpd -f -p 8080 -h /tmp'],
+                  env=[{"name": "RUN_ID", "value": run}],
+                  volumeMounts=[{"name": "web", "mountPath": "/tmp"}],
+                  ports=[{"name": "http", "containerPort": 8080}],
+                  readinessProbe={"httpGet": {"path": "/", "port": "http"}, "periodSeconds": 3})
+    return {"nodeclass.json": nodeclass, "nodepool.json": pool, "pod.json": pod}
+
+
+def write(out, objects):
+    if not out.is_absolute() or out.parent.resolve(strict=True) != out.parent:
+        raise ValueError("use a new absolute path under an existing canonical directory")
+    out.mkdir(mode=0o700)
+    for name, obj in objects.items():
+        with (out / name).open("x") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            json.dump(obj, stream, indent=2)
+            stream.write("\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    for option in ("ami", "subnet", "sg", "run"):
+        parser.add_argument("--" + option, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    os.umask(0o077)
+    try:
+        write(args.out, render(args.ami, args.subnet, args.sg, args.run))
+    except (OSError, ValueError, yaml.YAMLError):
+        parser.exit(1, "Render failed. Do not use partial output.\n")
+    print("Rendered three private JSON files. Pool closed. No API calls made.")
+
+
+if __name__ == "__main__":
+    main()

@@ -4,9 +4,11 @@
 
 ## 사전 조건
 
-- 한 번의 시험에만 쓸 `HomelabRun` 값을 UTC 기준 `cpu-YYYYMMDDTHHMMSSZ-8자리소문자hex`로 생성한다. 시작 시각은 **노드 풀을 열기 전**이다. EC2NodeClass에 이 태그와 `HomelabExperiment=karpenter-single-cpu`를 설정한다. 풀과 클래스는 모두 `homelab-cpu-poc`이며 클러스터는 `homelab`이다. 서울 t3.small 전용이다.
+- 한 번의 시험에만 쓸 `HomelabRun` 값을 UTC 기준 `cpu-YYYYMMDDTHHMMSSZ-8자리소문자hex`로 생성한다. 시작 시각은 **노드 풀을 열기 전**이다. EC2NodeClass에 이 태그와 `HomelabExperiment=karpenter-single-cpu`, `HomelabPool=homelab-cpu-poc`를 설정한다. 풀과 클래스는 모두 `homelab-cpu-poc`이며 클러스터는 `homelab`이다. 서울 t3.small 전용이다.
 - 현행 45분 제한 초안에만 맞춘 도구다. 비용·실행 시간·외부 강제 종료 승인, 인증 수명, 독립 호스트의 시계와 절전 설정을 확인한다. 실제 종료 권한은 해당 실행의 태그 조건으로 제한한다. 조회 후 [종료 호출](https://docs.aws.amazon.com/cli/latest/reference/ec2/terminate-instances.html) 사이에 소유권이 달라질 위험은 CLI 검사만으로 사라지지 않는다.
 - 제어면에서 추가 수요와 재생성을 차단할 담당자, 실행 ID·EC2 ID와 Tailscale device ID를 대조하고 기기를 강제 회수할 권한이 있는 담당자를 정한다. 준비되지 않으면 워커를 열지 않는다.
+
+Karpenter 1.15.5의 사전 검증은 풀 라벨이 없는 임시 NodeClaim으로 시작 템플릿을 생성한다. 시작 템플릿 캐시 키에 태그가 포함되므로 검증용과 실제 템플릿이 각각 생성될 수 있다. 두 유형 모두 잔존 여부를 검사한다. IAM과 감시 도구에서 `karpenter.sh/nodepool` 값은 `homelab-cpu-poc` 또는 명시적인 빈 문자열만 허용한다. 누락과 다른 값은 거부한다. 두 경우 모두 별도 HomelabPool 값, 실행 태그, 클러스터 태그 두 개, 노드 클래스, 계정, 서울 리전, 유형, 역할 프로필, 실행 시각을 대조한다. 빈 값 허용은 실제 요청에도 적용되므로 시험 전에 단일 풀과 NodeClaim 감시를 확보하고 종료 전 재생성을 차단한다.
 
 ## 사용법
 

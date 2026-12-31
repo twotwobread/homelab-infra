@@ -53,6 +53,6 @@ Karpenter가 서울 EC2 워커 1대를 생성하고, Tailscale/K3s 가입 → �
 ## 단일 실행 전 대조할 항목
 
 1. 2026-12-31 서울 계정의 자체 AMI는 0개였다. 신뢰할 이미지에 가입 도구, 휘발성 마운트와 바이너리를 준비하고 스냅샷 ID와 루트 장치, 암호화, 서브넷, 보안 그룹, 공인 IPv4와 egress를 대조한다. 기존 워커 가입용 OAuth와 독립된 기기 관리 권한을 사용한다. 워커 태그와 장치 이름, ID를 함께 대조한다.
-2. 컨트롤러의 [NodeClass 검사](https://github.com/aws/karpenter-provider-aws/blob/v1.15.5/pkg/controllers/nodeclass/validation.go#L285-L292)는 라벨이 없는 가상 NodeClaim을 만든다. [태그 생성](https://github.com/aws/karpenter-provider-aws/blob/v1.15.5/pkg/utils/utils.go#L115-L121)에서 풀 값이 비므로, 정확한 풀 태그를 요구하는 시험용 정책과 충돌할 수 있다. 빈 값 허용이나 컨트롤러 전체 검사 해제를 자동 적용하지 않는다. Kubernetes 서버 dry-run만으로 EC2 권한이 검증되지 않는다.
+2. 컨트롤러의 [NodeClass 검사](https://github.com/aws/karpenter-provider-aws/blob/v1.15.5/pkg/controllers/nodeclass/validation.go#L285-L292)는 라벨이 없는 가상 NodeClaim을 만든다. [태그 생성](https://github.com/aws/karpenter-provider-aws/blob/v1.15.5/pkg/utils/utils.go#L115-L121)에서 풀 값이 비므로, 정확한 풀 태그를 요구하는 시험용 정책과 충돌할 수 있다. 시험 정책은 HomelabPool=homelab-cpu-poc를 별도로 강제하고 공급자 풀 태그에만 같은 이름 또는 명시적 빈 값을 허용한다. 누락과 타 풀은 거부한다. IAM은 빈 값의 실제 요청도 허용하므로 [닫힌 렌더](../../kubernetes/karpenter/trial/README.md)에서 시작하고 다른 풀과 수요가 있는 동안 실행하지 않는다. 컨트롤러 전체 검사 설정은 유지한다. Kubernetes 서버 dry-run만으로 EC2 권한이 검증되지 않는다.
 3. 승인된 한 실행에서만 IAM 입력 run과 EC2NodeClass의 HomelabRun 태그, 감시 도구의 RUN을 일치시킨다. IAM 생성 권한은 시작 후 10분, 회수 권한은 45분까지다. 독립 타이머와 관리 자격의 잔여 시간을 먼저 확인한다. 외부 회수 도구는 단발 실행이므로 초과 시간에 자동으로 실행된다고 가정하지 않는다.
 4. NodeClass Ready, 권한과 태그 대조 전에는 풀을 열지 않는다. 실패 시 수요 제거와 한도 0 복구를 먼저 한다. C3 잔여 검사를 마친 뒤 cpu_worker를 null로 돌리고 기존 컨트롤러 CA와 로컬 state를 유지한 계획에서 시험용 인라인 정책 하나만 삭제되는지 확인한다.

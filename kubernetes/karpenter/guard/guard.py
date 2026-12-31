@@ -19,6 +19,7 @@ POOL = 'homelab-cpu-poc'
 
 def tags(run):
     return {'HomelabRun': run, 'HomelabExperiment': 'karpenter-single-cpu',
+            'HomelabPool': POOL, 'eks:eks-cluster-name': 'homelab',
             'karpenter.sh/nodepool': POOL, 'karpenter.k8s.aws/ec2nodeclass': POOL,
             'kubernetes.io/cluster/homelab': 'owned'}
 
@@ -49,7 +50,13 @@ def instances(run, start, *args):
             iid = row['InstanceId']
             require(re.fullmatch('i-[0-9a-f]{17}', iid), 'invalid instance ID')
             labels = {t['Key']: t['Value'] for t in row['Tags']}
-            require(tags(run).items() <= labels.items(), 'ownership tags mismatch')
+            expected = tags(run)
+            # v1.15.5 validation uses an unlabeled synthetic claim. An absent
+            # provider tag is never equivalent to an explicitly empty one.
+            provider_pool = expected.pop('karpenter.sh/nodepool')
+            require(len(labels) == len(row['Tags']) and
+                    labels.get('karpenter.sh/nodepool') in (provider_pool, '') and
+                    expected.items() <= labels.items(), 'ownership tags mismatch')
             require(row['InstanceType'] == 't3.small' and
                     row.get('IamInstanceProfile', {}).get('Arn') == PROFILE and
                     re.fullmatch(REGION + '[a-z]', row['Placement'].get('AvailabilityZone', '')),

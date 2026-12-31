@@ -33,7 +33,8 @@ locals {
     HomelabExperiment                = "karpenter-single-cpu"
     "kubernetes.io/cluster/homelab"  = "owned"
     "eks:eks-cluster-name"           = "homelab"
-    "karpenter.sh/nodepool"          = "homelab-cpu-poc"
+    HomelabPool                      = "homelab-cpu-poc"
+    "karpenter.sh/nodepool"          = ["homelab-cpu-poc", ""]
     "karpenter.k8s.aws/ec2nodeclass" = "homelab-cpu-poc"
   }
   worker_requested = { for k, v in local.worker_tags : "aws:RequestTag/${k}" => v }
@@ -49,7 +50,9 @@ locals {
 }
 
 # v1.15.5 upstream validation constructs an unlabeled synthetic NodeClaim.
-# Never whitelist its empty nodepool value. Check NodeClass Ready before demand.
+# Its launch template may be reused. StringEquals requires a present pool tag
+# even for the empty alternative. HomelabPool stays mandatory on real calls too.
+# This cannot distinguish a synthetic claim from a real empty-label request.
 resource "aws_iam_role_policy" "cpu_worker" {
   for_each = var.cpu_worker == null ? {} : local.controller
   role     = aws_iam_role.controller[each.key].name

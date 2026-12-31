@@ -150,3 +150,30 @@ class GuardTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.scan(2500, RUN)
         self.assertFalse(self.killed)
+
+    def test_explicit_empty_pool(self):
+        for tag in self.instances[0]['Tags']:
+            if tag['Key'] == 'karpenter.sh/nodepool':
+                tag['Value'] = ''
+        self.scan(2400, RUN)
+        self.assertEqual(self.killed, [I])
+
+    def test_empty_pool_still_requires_all_other_tags(self):
+        for missing in ('HomelabPool', 'HomelabRun', 'HomelabExperiment',
+                        'karpenter.k8s.aws/ec2nodeclass', 'kubernetes.io/cluster/homelab',
+                        'eks:eks-cluster-name', 'karpenter.sh/nodepool'):
+            labels = dict(guard.tags(RUN), **{'karpenter.sh/nodepool': ''})
+            labels.pop(missing, None)
+            self.instances[0]['Tags'] = [{'Key': k, 'Value': v} for k, v in labels.items()]
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                self.scan(2400, RUN)
+        self.assertFalse(self.killed)
+
+    def test_other_pool_never_reaped(self):
+        for override in ({'HomelabPool': 'another', 'karpenter.sh/nodepool': ''},
+                         {'karpenter.sh/nodepool': 'another'}, {'karpenter.sh/nodepool': None}):
+            labels = dict(guard.tags(RUN), **override)
+            self.recheck = [dict(worker(), Tags=[{'Key': k, 'Value': v} for k, v in labels.items()])]
+            with self.assertRaises(ValueError):
+                self.scan(2400, RUN)
+        self.assertFalse(self.killed)
