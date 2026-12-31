@@ -38,6 +38,10 @@ def events(name, start, expected_leaf=None):
             arn = (event.get("requestParameters") or {}).get("roleArn", "")
         if not re.fullmatch(r"arn:aws:(iam|sts)::[0-9]{12}:(assumed-role|role)/homelab-karpenter-controller(/[^/]+)?", arn):
             continue
+        # CheckEC2Connectivity intentionally requests a dry run at startup.
+        # It proves neither a denial nor a completed data read.
+        if name == "DescribeInstanceTypes" and event.get("errorCode") == "Client.DryRunOperation":
+            continue
         check(not event.get("errorCode"), "AWS rejected " + name)
         if expected_leaf is not None:
             der = base64.b64decode(event["requestParameters"]["cert"], validate=True)
