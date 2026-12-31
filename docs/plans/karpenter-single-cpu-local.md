@@ -19,7 +19,7 @@ Karpenter가 서울 EC2 워커 1대를 생성하고, Tailscale/K3s 가입 → �
 - **버전 구분** — [고정 버전](../../kubernetes/karpenter/versions.json)의 차트·CRD 검사는 1.15.1 기준이고 실행 이미지는 1.15.5-ra1이다. 실제 IAM 요청과 부팅은 실행 버전을 기준으로 검토한다.
 - **권한 분리:** controller provisioning 신원·권한은 워커와 분리한다. Custom EC2NodeClass는 기존 `homelab-k3s-worker-bootstrap` instanceProfile을 사용한다. controller가 worker OAuth/가입 토큰을 읽게 하지 않고, 온프레미스 인증에 IRSA/Pod Identity를 전제하지 않는다.
 - **가입 계약:** EC2별 `reusable=false`, `ephemeral=true`, `tag:k3s-worker` 키와 워커 전용 K3s 토큰만 사용한다. providerID는 `aws:///<AZ>/<instance-id>`, 최초 등록 taint는 `karpenter.sh/unregistered:NoExecute`다. 기존 CCM은 전역 비활성화하지 않는다. NodeClass와 실제 kubelet의 maxPods 등 자원 설정을 일치시킨다.
-- **비밀과 연결** — 원본 OAuth와 가입 토큰은 파일·인자·로그·userData에 남기지 않는다. 워커가 생성한 런타임 자격 파일만 swap 없는 tmpfs에 한정한다. Vault와 K3s의 TLS 검증을 유지한다. 노출된 OAuth는 폐기하고 [새 자격 발행](../security/worker-bootstrap-secret-publish.md)을 확인해야 한다.
+- **비밀과 연결** — 원본 OAuth와 가입 토큰은 파일·인자·로그·userData에 남기지 않는다. 워커가 생성한 런타임 자격 파일만 swap 없는 tmpfs에 한정한다. Vault와 K3s의 TLS 검증을 유지한다. 노출 기록이 있는 OAuth의 폐기·교체를 권고한다. 이번 시험에서 운영자는 기존 값을 유지하기로 했다. 발급 범위와 태그를 확인하고 원본은 변경하지 않는다.
 - **한 대부터 검증:** 후보는 GPU 없는 `t3.small`(2 vCPU/2GiB), on-demand, 암호화 gp3 8GiB/DeleteOnTermination이다. CPU 한도 2로 열어도 eventual consistency 때문에 엄격한 1대 상한은 아니다. 추가 생성 감시와 외부 중단 수단 없이는 열지 않는다.
 - **회수 책임:** 첫 실험은 budget=0을 유지하고 명시적 NodeClaim 삭제로 Karpenter 종료 경로를 확인한다. Pod 제거만으로 자동 consolidation이 된다고 가정하지 않는다. 외부 종료 스크립트는 정상 회수의 대체 증거가 아니라 실패 대비 수단이다. Tailscale 삭제는 별도 책임이며 ephemeral 자동 만료만으로 완료 판정하지 않는다.
 

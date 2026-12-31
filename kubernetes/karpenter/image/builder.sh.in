@@ -1,0 +1,99 @@
+#!/bin/bash
+set -euo pipefail
+exec >/dev/null 2>&1
+umask 022
+ulimit -c 0
+stage=base
+failed() {
+    echo "HOMELAB_BUILD_FAILED @RUN@ $stage" >/dev/console
+    systemctl poweroff --no-block
+}
+trap failed EXIT
+. /etc/os-release
+[[ "$ID" = ubuntu && "$VERSION_ID" = 24.04 && "$(uname -m)" = x86_64 ]]
+for p in /etc/rancher /var/lib/rancher /var/lib/kubelet /var/lib/tailscale /root/.aws /etc/homelab /opt/homelab /usr/local/bin/k3s /usr/local/bin/aws /usr/sbin/tailscaled; do
+    [[ ! -e $p && ! -L $p ]]
+done
+[[ "$(wc -l </proc/swaps)" = 1 ]]
+[[ -x /usr/sbin/ip && -x /usr/bin/findmnt ]]
+grep -q '^VERSION_ID="24.04"' /usr/lib/os-release
+! grep -Eq '^[^#[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+swap([[:space:]]|$)' /etc/fstab || exit 1
+systemctl mask swap.target systemd-coredump.socket systemd-coredump@.service apport.service
+install -d /etc/systemd/system.conf.d /etc/cloud/cloud.cfg.d
+printf '[Manager]\nDefaultLimitCORE=0\n' >/etc/systemd/system.conf.d/90-worker.conf
+echo 'kernel.core_pattern=|/bin/false' >/etc/sysctl.d/99-zz-worker.conf
+echo 'swap: {size: 0}' >/etc/cloud/cloud.cfg.d/99-worker.cfg
+work=$(mktemp -d /var/tmp/homelab-build.XXXXXXXX)
+cd "$work"
+base64 -d <<'PAYLOAD' | tar -xzf -
+@ARCHIVE@PAYLOAD
+fetch() {
+    stage=$1
+    curl -q -fSL --proto '=https' --proto-redir '=https' --max-time 180 --retry 2 -o "$1" "$2"
+    printf '%s  %s\n' "$3" "$1" | sha256sum -c -
+}
+@FETCH@
+stage=packages
+tar -xzf ts.tgz
+cd tailscale_1.96.4_amd64
+install -m755 tailscale /usr/bin/
+install -m755 tailscaled /usr/sbin/
+install -m644 systemd/tailscaled.service /usr/lib/systemd/system/
+install -m644 systemd/tailscaled.defaults /etc/default/tailscaled
+cd ..
+install -m755 k3s /usr/local/bin/
+python3 -I extract_aws.py
+install -d /opt/homelab/aws
+mv dist /opt/homelab/aws/
+ln -s ../../../opt/homelab/aws/dist/aws /usr/local/bin/aws
+stage=versions
+[[ $(/usr/local/bin/aws --version) = aws-cli/2.41.2* ]]
+[[ $(/usr/bin/tailscale version) = 1.96.4* ]]
+[[ $(/usr/local/bin/k3s --version) = 'k3s version v1.36.5+k3s1 '* ]]
+stage=units
+u=/etc/systemd/system
+install -d "$u/local-fs.target.requires" "$u/tailscaled.service.d" /usr/local/libexec
+install -d -m700 /var/lib/homelab-containerd /etc/homelab
+for m in mounts/*.mount; do
+    name=${m##*/}
+    install -m644 "$m" "$u/$name"
+    ln -s "../$name" "$u/local-fs.target.requires/$name"
+done
+install -m644 bootstrap/tailscaled-volatile.conf "$u/tailscaled.service.d/volatile.conf"
+install -m644 bootstrap/homelab-worker.service "$u/"
+install -m755 bootstrap/homelab-worker-bootstrap /usr/local/libexec/
+install -m755 bootstrap/bootstrap.py /usr/local/libexec/homelab-worker.py
+umask 077
+python3 -I - <<'PY'
+import hashlib,json
+cfg=dict(account="@ACCOUNT@",caSHA256="@CA@",serverIPv4="172.30.1.70",
+         runtimeKubeconfigApproved=True,sha256={})
+for p in ("/usr/local/bin/k3s","/usr/bin/tailscale","/usr/sbin/tailscaled","/usr/local/bin/aws"):
+    with open(p,"rb") as f:
+        cfg["sha256"][p]=hashlib.file_digest(f,"sha256").hexdigest()
+with open("/etc/homelab/worker.json","x") as f:
+    json.dump(cfg,f)
+PY
+stage=cleanup
+cd /
+rm -rf -- "$work"
+cat >/run/homelab-finalize <<'FINALIZE'
+#!/bin/bash
+set -euo pipefail
+exec >/dev/null 2>&1
+trap 'echo "HOMELAB_BUILD_FAILED @RUN@ finalize" >/dev/console; systemctl poweroff --no-block' EXIT
+cloud-init clean --logs --machine-id
+rm -f /etc/ssh/ssh_host_* /root/.ssh/authorized_keys /home/ubuntu/.ssh/authorized_keys /var/lib/systemd/random-seed
+rm -rf /var/lib/cloud/instances /var/lib/cloud/instance /var/lib/cloud/seed
+[[ ! -e /var/lib/cloud/instances && ! -e /var/lib/cloud/instance && ! -L /var/lib/cloud/instance ]]
+[[ ! -e /etc/machine-id || "$(cat /etc/machine-id)" = uninitialized ]]
+for key in /etc/ssh/ssh_host_*; do
+    [[ ! -e "$key" && ! -L "$key" ]]
+done
+sync
+echo 'HOMELAB_BUILD_OK @RUN@' >/dev/console
+trap - EXIT
+systemctl poweroff --no-block
+FINALIZE
+systemd-run --unit=homelab-finalize --property=After=cloud-final.service --no-block /bin/bash /run/homelab-finalize
+trap - EXIT

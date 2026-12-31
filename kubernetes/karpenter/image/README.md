@@ -27,3 +27,5 @@ local-fs.target이 /etc/rancher/node, /var/lib/kubelet, /var/lib/tailscale, /run
 | [AWS CLI 2.41.2](https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.41.2.zip) | `2db6f80635cf554a506f3b3c1d070937b87526193fb37e0ac80c8705398219da` | [공식 공개키](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)와 [분리 서명](https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.41.2.zip.sig) |
 
 Tailscale 압축 파일의 systemd/tailscaled.defaults는 /etc/default/tailscaled에 배치한다. 배포본 서비스가 이 환경 파일을 요구한다. Ubuntu의 AWS 루트 장치 이름이 /dev/sda1이면 [기본 템플릿](../workers/nodeclass.yaml)의 /dev/xvda를 그대로 사용하지 않는다. 실제 AMI의 RootDeviceName과 동일한 장치에 암호화된 8GiB gp3 한 개만 연결되는지 확인한다.
+
+[임시 EC2 빌더](BUILDER.md)에서 같은 구성 파일로 전용 AMI를 준비할 수 있다.
