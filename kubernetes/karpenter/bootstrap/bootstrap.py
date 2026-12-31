@@ -142,7 +142,7 @@ def mounts():
     for directory in VOLATILE:
         path = Path(directory)
         require(path.resolve(strict=True) == path and path.is_dir())
-        require(path.stat().st_uid == 0 and not path.stat().st_mode & 0o077)
+        require(path.stat().st_uid == 0 and (path.stat().st_mode & 0o7777) == 0o700)
         require(run("/usr/bin/findmnt", "-n", "-o", "FSTYPE", "-M", directory) == "tmpfs")
     require("noexec" not in run("/usr/bin/findmnt", "-n", "-o", "OPTIONS",
                                 "-M", DATA).split(","))

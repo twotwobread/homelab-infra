@@ -33,7 +33,7 @@ def template(key, run):
 
 
 OLD_SHA = "4a05eb6a51fc8145d801cee25ea25e524fbeb5633f9a1e9bd9f8b4dfef1a54ac"
-NEW_SHA = "d879387bcbad2c24d6eac56b13c7d1f7c81d92279b9be264cb449c378220a826"
+NEW_SHA = "b7d730ecfd3d476755db2ebb0f202276ad948c50fbc7dfc1cc97c3abaecf9228"
 
 
 def refresh_script():

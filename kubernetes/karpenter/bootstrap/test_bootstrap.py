@@ -168,9 +168,10 @@ class SystemChecks(unittest.TestCase):
                 return "rw,exec" if "OPTIONS" in args else fs[args[-1]]
             cmd.side_effect = lookup
             b.mounts()
-            mode.return_value.st_mode = 0o755
-            with self.assertRaises(ValueError):
-                b.mounts()
+            for permissions in (0o000, 0o600, 0o755, 0o1700, 0o2700, 0o4700):
+                mode.return_value.st_mode = permissions
+                with self.subTest(permissions=permissions), self.assertRaises(ValueError):
+                    b.mounts()
             mode.return_value.st_mode = 0o700
             for directory in ("/etc/rancher/node", "/var/lib/kubelet", "/var/lib/tailscale",
                               b.DATA, b.CONTAINERD):
