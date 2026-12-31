@@ -17,3 +17,5 @@ AI Homelab의 온프레미스 K3s 클러스터와 AWS 연동을 관리하는 저
 - Terraform 1.14.x가 있다면 새 작업 공간의 저장소 루트에서 `bash terraform/check-local.sh`로 포맷, 구성, 모의 시험을 확인할 수 있습니다. 첫 실행에는 Provider 다운로드가 필요합니다. 운영 backend를 초기화하지 않으며 두 구성의 검사를 모두 통과하면 종료 코드 0을 반환합니다.
 
 기여할 때는 [작업 흐름](.harness/workflow.md)과 [문서 관리 규칙](.harness/documentation.md)을 참고하세요.
+
+[단일 CPU 워커 시험](docs/plans/karpenter-single-cpu-local.md)은 가입·회수 도구와 제한된 시험용 IAM 정책을 포함합니다. 기본 구성은 EC2 생성을 차단합니다. [실환경 검증 기록](docs/validation/karpenter-cpu-worker.md)에서 Pod 수요에 따른 생성과 가입, 양방향 통신 및 회수 결과를 확인할 수 있습니다.

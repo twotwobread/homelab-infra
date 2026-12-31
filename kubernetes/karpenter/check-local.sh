@@ -30,4 +30,8 @@ objects = yaml.safe_load_all(pathlib.Path(sys.argv[1]).read_text())
 pathlib.Path(sys.argv[2]).write_text(next(x['spec']['userData'] for x in objects if x['kind'] == 'EC2NodeClass'))
 PY
 bash -n "$OUT/bootstrap.sh"
-echo 'PASS: userData shell syntax (entrypoint remains unimplemented)'
+sh -n "$ROOT/bootstrap/homelab-worker-bootstrap"
+for suite in bootstrap guard image trial; do
+  python3 -B -m unittest discover -s "$ROOT/$suite"
+done
+echo 'PASS: shell syntax and offline worker tests. No AMI or live worker tested.'
