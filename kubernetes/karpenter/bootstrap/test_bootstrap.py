@@ -10,7 +10,7 @@ import bootstrap as b
 
 INSTANCE = "i-" + "a" * 17
 IP = "100.64.1.2"
-CONFIG = dict(account="123456789012", caSHA256="a"*64, serverIPv4="100.64.1.1")
+CONFIG = dict(account="123456789012", caSHA256="a"*64, serverIPv4="172.30.1.70")
 TOKEN = "K10" + CONFIG["caSHA256"] + "::" + "test01." + "b" * 16
 OAUTH = "tskey-client-" + "x" * 18
 
@@ -21,6 +21,7 @@ class Bootstrap(unittest.TestCase):
                         accountId=CONFIG["account"], availabilityZone=b.REGION+"a", region=b.REGION)
         self.peer = dict(Online=True, Tags=[b.TAG], TailscaleIPs=[IP], HostName=INSTANCE)
         self.login = False
+        self.route = dict(dst="172.30.1.70", dev="tailscale0", prefsrc=IP)
         self.tokens = dict(value=TOKEN, client_secret=OAUTH)
         self.stages = ["AWSCURRENT"]
         self.commands = []
@@ -41,6 +42,8 @@ class Bootstrap(unittest.TestCase):
 
     def command(self, *args, **kw):
         self.commands.append(args)
+        if args == ("/usr/sbin/ip", "-j", "-4", "route", "get", "172.30.1.70"):
+            return json.dumps([self.route])
         if args[0] == b.AWS:
             name = args[args.index("--secret-id")+1]
             self.assertIn("AWSCURRENT", args)
@@ -51,6 +54,7 @@ class Bootstrap(unittest.TestCase):
                                    Self=self.peer))
         if args[:2] == (b.TS, "up"):
             self.assertEqual(kw["payload"], OAUTH.encode())
+            self.assertIn("--accept-routes", args)
             self.assertIn("--auth-key=file:/proc/self/fd/0", args)
             self.assertIn("--advertise-tags="+b.TAG, args)
             self.login = True
@@ -66,6 +70,7 @@ class Bootstrap(unittest.TestCase):
         args, payload = self.start.call_args.args
         self.assertEqual(payload, TOKEN.encode())
         self.assertIn("--token-file=/proc/self/fd/0", args)
+        self.assertIn("--server=https://172.30.1.70:6443", args)
         self.assertIn("--node-ip="+IP, args)
         self.assertIn("--node-name="+INSTANCE, args)
         self.assertIn("--node-taint=karpenter.sh/unregistered:NoExecute", args)
@@ -88,6 +93,19 @@ class Bootstrap(unittest.TestCase):
         with self.assertRaises(ValueError):
             b.bootstrap(CONFIG)
         self.assertFalse(self.login)
+        self.start.assert_not_called()
+
+    def test_only_minipc_lan(self):
+        for address in ("100.64.1.1", "172.30.1.71", "172.30.1.70:6443"):
+            with self.subTest(address=address), self.assertRaises(ValueError):
+                b.bootstrap(dict(CONFIG, serverIPv4=address))
+        self.imds.assert_not_called()
+        self.start.assert_not_called()
+
+    def test_wrong_route(self):
+        for key, value in [("dev", "eth0"), ("prefsrc", "100.64.1.9"), ("dst", "172.30.1.71")]:
+            with patch.dict(self.route, {key: value}), self.assertRaises(ValueError):
+                b.bootstrap(CONFIG)
         self.start.assert_not_called()
 
     def test_wrong_network(self):

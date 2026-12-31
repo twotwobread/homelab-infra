@@ -16,6 +16,7 @@ K3S = "/usr/local/bin/k3s"
 AWS = "/usr/local/bin/aws"
 TAG = "tag:k3s-worker"
 REGION = "ap-northeast-2"
+SERVER = "172.30.1.70"
 CONFIG = Path("/etc/homelab/worker.json")
 DATA = "/run/homelab-agent"
 ENV = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -114,16 +115,19 @@ def start_agent(args, token):
 
 def bootstrap(config):
     require(re.fullmatch("[0-9]{12}", config["account"]))
-    endpoint = tail_ip(config["serverIPv4"])
+    require(config["serverIPv4"] == SERVER)
     ca = config["caSHA256"]
     require(re.fullmatch("[0-9a-f]{64}", ca))
     instance, zone = identity(config["account"])
     token = secret("k3s-agent-token")["value"]
     require(re.fullmatch("K10" + ca + "::[a-z0-9]{6}\\.[a-z0-9]{16}", token))
     address = network(instance)
-    require(address != endpoint)
+    routes = json.loads(run("/usr/sbin/ip", "-j", "-4", "route", "get", SERVER))
+    require(isinstance(routes, list) and len(routes) == 1)
+    require(routes[0]["dst"] == SERVER and routes[0]["dev"] == "tailscale0")
+    require(routes[0]["prefsrc"] == address)
     start_agent([K3S, "agent", "--token-file=/proc/self/fd/0", "--data-dir=" + DATA,
-                 "--server=https://" + endpoint + ":6443", "--node-name=" + instance,
+                 "--server=https://" + SERVER + ":6443", "--node-name=" + instance,
                  "--node-ip=" + address, "--flannel-iface=tailscale0",
                  "--node-taint=karpenter.sh/unregistered:NoExecute",
                  "--kubelet-arg=provider-id=aws:///" + zone + "/" + instance,

@@ -12,5 +12,6 @@ for root in vault aws; do
     terraform -chdir="$root" test -filter=tests/phase2.tftest.hcl
   else
     terraform -chdir="$root" test -filter=tests/identity.tftest.hcl
+    terraform -chdir="$root" test -filter=tests/cpu_worker.tftest.hcl
   fi
 done

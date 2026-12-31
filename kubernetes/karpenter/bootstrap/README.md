@@ -11,11 +11,15 @@
 3. [status --json](https://github.com/tailscale/tailscale/blob/v1.96.4/cmd/tailscale/cli/status.go)은 NeedsLogin 종료 코드 분기 전에 JSON을 반환한다. NeedsLogin인 경우에만 [Tailscale CLI v1.96.4](https://github.com/tailscale/tailscale/blob/v1.96.4/cmd/tailscale/cli/up.go)에 익명 pipe로 OAuth client_secret을 전달한다. CLI가 file: 인자를 먼저 읽고 OAuth 훅에 전달한다. 해당 [OAuth 구현](https://github.com/tailscale/tailscale/blob/v1.96.4/feature/oauthkey/oauthkey.go)은 client_id를 사용하지 않고 Reusable=false, Ephemeral=true로 auth key를 생성한다. URL 옵션 삽입과 자동 기기 승인은 허용하지 않는다. OAuth 교체와 제한된 auth_keys 권한, 태그·라우트·승인 정책을 먼저 검증한다. 재기동 시 기존 Running 노드의 hostname, 태그, Online, 주소를 재검사한다.
 4. [K3s agent v1.36.5+k3s1](https://github.com/k3s-io/k3s/blob/v1.36.5%2Bk3s1/pkg/cli/agent/agent.go)에서 [토큰 파일 읽기](https://github.com/k3s-io/k3s/blob/v1.36.5%2Bk3s1/pkg/util/file.go)는 /proc/self/fd/0으로 연결된 익명 pipe를 사용한다. secret 원문을 argv, 환경, 파일, 콘솔에 남기지 않는다. K3s 출력도 폐기하므로 실패 시 외부에서 등록 상태와 독립 감시 타이머를 확인해야 한다.
 
+## API 경로
+
+K3s 목적지는 SAN과 워커 접근 정책에 맞춘 https://172.30.1.70:6443으로 고정한다. MiniPC의 Tailscale 주소는 사용하지 않는다. tag:k3s-worker에서 MiniPC의 LAN /32 경로를 수락하도록 --accept-routes를 지정한다. 가입 직전에 ip -j -4 route get 172.30.1.70 결과의 목적지, tailscale0 장치 및 워커의 Tailscale IPv4 출발 주소를 확인한다. 다른 경로는 차단한다. 워커의 --node-ip는 Tailscale 주소를 유지한다. 라우팅 확인만으로 API 연결 및 TLS 검증 성공을 판정하지 않는다.
+
 ## AMI 선행 조건
 
-- Python 3.11 이상, systemd, findmnt, 고정된 AWS CLI v2와 OAuth 기능이 포함된 Tailscale, K3s가 필요하다. 이미지 빌드에서 배포본 서명·체크섬 및 CLI 전체 의존성을 검증한다. 기존 사용자 설정, kubeconfig, 복제된 Tailscale 상태가 있는 이미지는 사용하지 않는다.
-- /etc/homelab/worker.json은 이미지의 root 관리 설정이다. account는 승인된 12자리 계정 문자열, serverIPv4는 K3s SAN에 포함된 Tailscale 주소, caSHA256은 독립 확인한 소문자 64자리 CA 해시다. sha256 객체의 키는 /usr/local/bin/k3s, /usr/bin/tailscale, /usr/sbin/tailscaled, /usr/local/bin/aws이며 각 값은 승인된 해당 파일의 SHA-256이다. 운영 설정 파일은 이 저장소에 두지 않는다.
-- [K3s 내부 구현](https://github.com/k3s-io/k3s/blob/v1.36.5%2Bk3s1/pkg/agent/config/config.go)은 kubelet, kube-proxy, controller kubeconfig를 생성한다. kubeconfig 파일 생성을 일절 허용하지 않는 제약에서는 실행할 수 없다. 메모리 파일시스템에만 런타임 데이터를 허용하기로 명시적으로 결정한 경우에만 runtimeKubeconfigApproved를 true로 지정한다. 누락 시 AWS 조회 전 종료한다.
+- Python 3.11 이상, systemd, findmnt, JSON 출력을 지원하는 /usr/sbin/ip, 고정된 AWS CLI v2와 OAuth 기능이 포함된 Tailscale, K3s가 필요하다. 이미지 빌드에서 배포본 서명·체크섬 및 CLI 전체 의존성을 검증한다. 기존 사용자 설정, kubeconfig, 복제된 Tailscale 상태가 있는 이미지는 사용하지 않는다.
+- /etc/homelab/worker.json은 이미지의 root 관리 설정이다. account는 승인된 12자리 계정 문자열, serverIPv4는 [컨트롤러](../controller-values.yaml)와 동일한 MiniPC LAN 주소 172.30.1.70, caSHA256은 독립 확인한 소문자 64자리 CA 해시다. sha256 객체의 키는 /usr/local/bin/k3s, /usr/bin/tailscale, /usr/sbin/tailscaled, /usr/local/bin/aws이며 각 값은 승인된 해당 파일의 SHA-256이다. 운영 설정 파일은 이 저장소에 두지 않는다.
+- [K3s 내부 구현](https://github.com/k3s-io/k3s/blob/v1.36.5%2Bk3s1/pkg/agent/config/config.go)은 kubelet, kube-proxy, controller kubeconfig를 생성한다. kubeconfig 파일 생성을 일절 허용하지 않는 제약에서는 실행할 수 없다. 이번 단일 CPU 시험에서 승인한 메모리 파일시스템에 한해 runtimeKubeconfigApproved를 true로 지정한다. 누락 시 AWS 조회 전 종료한다.
 - /run/homelab-agent는 root 전용 tmpfs다. K3s 실행 파일 추출에 필요한 exec 마운트, /etc/rancher/node의 노드 암호 휘발성 보관, tailscaled의 메모리 상태, 디버그 로그·코어 덤프 차단을 이미지 검증에 포함한다. 특히 2 GiB 환경에서 containerd 이미지 저장 공간과 메모리 압박을 검증하기 전 부하를 허용하지 않는다. 별도 스토리지를 구성할 때 kubeconfig와 개인키 경로는 제외한다.
 - 서비스 재시작은 10분에 3회로 제한한다. 인스턴스 재부팅 시 휘발된 노드 ID와 암호를 자동 재발행하지 않는다. 승인한 중단 기준에 따라 수요를 제거하고 해당 NodeClaim, EC2, EBS, Tailscale 등록 및 노드 암호를 확인해 회수한다.
 
@@ -28,4 +32,4 @@
 
 ## 로컬 검사
 
-이 디렉터리에서 `python3 -B -m unittest -v`로 바이트코드 파일 생성 없이 합성 입력과 실제 익명 pipe 전달을 검사한다. 9개 검사 성공을 기대한다. `sh -n homelab-worker-bootstrap`은 systemd를 시작하지 않고 셸 구문만 검사하며 성공 시 출력이 없다.
+이 디렉터리에서 `python3 -B -m unittest -v`로 바이트코드 파일 생성 없이 합성 입력과 실제 익명 pipe 전달을 검사한다. 11개 검사 성공을 기대한다. `sh -n homelab-worker-bootstrap`은 systemd를 시작하지 않고 셸 구문만 검사하며 성공 시 출력이 없다.
