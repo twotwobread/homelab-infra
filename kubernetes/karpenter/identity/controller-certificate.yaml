@@ -1,0 +1,19 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: karpenter-controller-identity
+  namespace: karpenter
+spec:
+  secretName: karpenter-controller-identity
+  commonName: karpenter-controller.homelab.internal
+  duration: 24h
+  renewBefore: 8h
+  isCA: false
+  usages: ["digital signature", "client auth"]
+  privateKey:
+    algorithm: RSA
+    size: 2048
+    rotationPolicy: Always
+  issuerRef:
+    name: karpenter-controller
+    kind: Issuer

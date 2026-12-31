@@ -5,6 +5,7 @@ Requires PyYAML and jsonschema. JSON Schema checks do not evaluate Kubernetes CE
 No AWS/Kubernetes requests and no secret reads.
 """
 import importlib.util
+import json
 from pathlib import Path
 import sys
 
@@ -39,13 +40,30 @@ assert pod["automountServiceAccountToken"] is False
 
 controller = list(yaml.safe_load_all((root / "controller.yaml").read_text()))
 deployment = next(x for x in controller if x and x["kind"] == "Deployment")
-assert deployment["spec"]["replicas"] == 0
+assert deployment["spec"]["replicas"] == 1
 container = deployment["spec"]["template"]["spec"]["containers"][0]
-assert container["image"] == "public.ecr.aws/karpenter/controller:1.15.1"
+lock = json.loads(Path(__file__).with_name("versions.json").read_text())
+assert container["image"] == lock["controllerImage"] + "@" + lock["controllerImageDigest"]
+assert container["imagePullPolicy"] == "Never"
+spec = deployment["spec"]["template"]["spec"]
+assert spec["nodeSelector"]["kubernetes.io/arch"] == "amd64"
+assert spec["nodeSelector"]["kubernetes.io/hostname"] == "minipc"
+assert spec["securityContext"]["fsGroup"] == 65532
+volumes = {v["name"]: v for v in spec["volumes"]}
+assert volumes["identity"]["secret"] == {"secretName": "karpenter-controller-identity", "defaultMode": 0o440}
+assert volumes["aws-config"]["configMap"]["name"] == "karpenter-controller-aws-config"
+mounts = {m["name"]: m for m in container["volumeMounts"]}
+for name, path in [("identity", "/identity"), ("aws-config", "/etc/aws")]:
+    mount = mounts[name]
+    assert mount["readOnly"] and mount["mountPath"] == path
+    assert "subPath" not in mount and "subPathExpr" not in mount
+assert not container.get("envFrom")
 env = {v["name"]: v.get("value") for v in container["env"]}
 assert env["AWS_REGION"] == "ap-northeast-2"
 assert env["AWS_EC2_METADATA_DISABLED"] == "true"
-assert env["CLUSTER_ENDPOINT"].startswith("https://")
+assert env["CLUSTER_ENDPOINT"] == "https://172.30.1.70:6443"
+assert env["AWS_CONFIG_FILE"] == "/etc/aws/config"
+assert not {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"}.intersection(env)
 assert env["EKS_CONTROL_PLANE"] == "false"
 assert env["ENABLE_ZONAL_SHIFT"] == "false"
 assert not any(x and x["kind"] == "Secret" for x in objects + controller)

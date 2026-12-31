@@ -1,0 +1,52 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: karpenter-phase2-rotation
+  namespace: karpenter
+spec:
+  activeDeadlineSeconds: 900
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  nodeSelector:
+    kubernetes.io/arch: amd64
+    kubernetes.io/hostname: minipc
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+  containers:
+    - name: probe
+      image: docker.io/library/python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
+      command: ["python", "-IBu", "-c"]
+      args:
+        - |
+          import ssl, time, pathlib
+          last = None
+          while True:
+              root = pathlib.Path('/identity/..data').resolve(strict=True)
+              if root != last:
+                  cert = str(root / 'tls.crt')
+                  ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                  ctx.load_cert_chain(cert, str(root / 'tls.key'))
+                  print("pair OK", ssl._ssl._test_decode_cert(cert)['serialNumber'])
+                  last = root
+              time.sleep(1)
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests: {cpu: 5m, memory: 32Mi}
+        limits: {cpu: 100m, memory: 64Mi}
+      volumeMounts:
+        - {name: identity, mountPath: /identity, readOnly: true}
+  volumes:
+    - name: identity
+      secret:
+        secretName: karpenter-phase2-test
+        defaultMode: 288

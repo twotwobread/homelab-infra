@@ -1,15 +1,31 @@
 # Render only with upstream chart AND CRDs version 1.15.1.
-# No AWS credentials are included. Authentication design is an approval gate.
-replicas: 0
+# Digest is preloaded on minipc. Never fall back to a registry or IMDS.
+replicas: 1
+imagePullPolicy: Never
+podSecurityContext:
+  fsGroup: 65532
+extraVolumes:
+  - name: identity
+    secret:
+      secretName: karpenter-controller-identity
+      defaultMode: 288
+  - name: aws-config
+    configMap:
+      name: karpenter-controller-aws-config
 serviceAccount:
   name: karpenter-controller
   annotations: {}
 controller:
   image:
-    tag: 1.15.1
-    # Clear the source chart's older default digest; resolve release digest before live.
-    digest: ""
+    repository: localhost/homelab/karpenter
+    tag: 1.15.5-ra1
+    digest: sha256:df38a320acc5e53a5ac4c4042c97595b05790233e7f7a5abdfdc314cb986b251
+  extraVolumeMounts:
+    - {name: identity, mountPath: /identity, readOnly: true}
+    - {name: aws-config, mountPath: /etc/aws, readOnly: true}
   env:
+    - name: AWS_CONFIG_FILE
+      value: /etc/aws/config
     - name: AWS_REGION
       value: ap-northeast-2
     - name: AWS_DEFAULT_REGION
@@ -29,8 +45,7 @@ controller:
       memory: 1Gi
 settings:
   clusterName: homelab
-  # Must replace with the verified private TLS endpoint. Not an EKS lookup.
-  clusterEndpoint: https://REPLACE_PRIVATE_K3S_ENDPOINT:6443
+  clusterEndpoint: https://172.30.1.70:6443
   eksControlPlane: false
   enableZonalShift: false
   interruptionQueue: ""
@@ -39,6 +54,8 @@ settings:
     nodeRepair: false
 nodeSelector:
   kubernetes.io/os: linux
+  kubernetes.io/arch: amd64
+  kubernetes.io/hostname: minipc
   node-role.kubernetes.io/control-plane: "true"
 tolerations:
   - key: node-role.kubernetes.io/control-plane

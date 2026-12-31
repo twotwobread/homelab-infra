@@ -19,6 +19,8 @@ variable "vault_address" {
 }
 
 provider "vault" {
-  address         = var.vault_address
-  skip_tls_verify = false
+  # Use the short-lived owner OIDC session directly, retaining entity policies.
+  skip_child_token = true
+  address          = var.vault_address
+  skip_tls_verify  = false
 }

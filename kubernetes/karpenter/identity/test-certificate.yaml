@@ -1,0 +1,19 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: karpenter-phase2-test
+  namespace: karpenter
+spec:
+  secretName: karpenter-phase2-test
+  commonName: karpenter-controller.phase2.internal
+  duration: 1h
+  renewBefore: 54m
+  isCA: false
+  usages: ["digital signature", "client auth"]
+  privateKey:
+    algorithm: RSA
+    size: 2048
+    rotationPolicy: Always
+  issuerRef:
+    name: karpenter-phase2
+    kind: Issuer

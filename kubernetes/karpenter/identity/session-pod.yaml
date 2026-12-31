@@ -1,0 +1,63 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: karpenter-session-probe
+  namespace: karpenter
+spec:
+  activeDeadlineSeconds: 2100
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  nodeSelector:
+    kubernetes.io/arch: amd64
+    kubernetes.io/hostname: minipc
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+  containers:
+  - name: probe
+    image: docker.io/library/python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
+    command:
+    - python
+    - -IBu
+    - -c
+    args:
+    - "import os, time\nwhile not os.path.isfile(\"/tools/start\"):\n    time.sleep(1)\n\
+      os.execv(\"/tools/probe\", [\"probe\"])\n"
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop:
+        - ALL
+    resources:
+      requests:
+        cpu: 5m
+        memory: 32Mi
+      limits:
+        cpu: 500m
+        memory: 384Mi
+    volumeMounts:
+    - name: identity
+      mountPath: /identity
+      readOnly: true
+    - name: tools
+      mountPath: /tools
+    env:
+    - name: AWS_CONFIG_FILE
+      value: /tools/config
+    - name: AWS_EC2_METADATA_DISABLED
+      value: 'true'
+  volumes:
+  - name: identity
+    secret:
+      secretName: karpenter-phase2-test
+      defaultMode: 288
+  - name: tools
+    emptyDir:
+      medium: Memory
+      sizeLimit: 256Mi
