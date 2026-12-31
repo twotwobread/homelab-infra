@@ -65,6 +65,7 @@ assert env["CLUSTER_ENDPOINT"] == "https://172.30.1.70:6443"
 assert env["AWS_CONFIG_FILE"] == "/etc/aws/config"
 assert not {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"}.intersection(env)
 assert env["EKS_CONTROL_PLANE"] == "false"
+assert env["ISOLATED_VPC"] == "true"
 assert env["ENABLE_ZONAL_SHIFT"] == "false"
 assert not any(x and x["kind"] == "Secret" for x in objects + controller)
 

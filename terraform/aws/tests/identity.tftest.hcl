@@ -34,7 +34,7 @@ run "controller_readonly" {
     condition = (
       aws_rolesanywhere_profile.controller["controller"].duration_seconds == 900 &&
       alltrue([for action in flatten(jsondecode(aws_iam_role_policy.controller["controller"].policy).Statement[*].Action) :
-      startswith(action, "ec2:Describe") || action == "pricing:GetProducts"]) &&
+      startswith(action, "ec2:Describe")]) &&
       length(aws_rolesanywhere_profile.controller) == 1 &&
       length(aws_rolesanywhere_profile.test) == 0
     )
