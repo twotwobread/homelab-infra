@@ -30,6 +30,12 @@ K3s 목적지는 SAN과 워커 접근 정책에 맞춘 https://172.30.1.70:6443�
 - tailscaled-volatile.conf를 /etc/systemd/system/tailscaled.service.d/에 설치한다. [데몬](https://github.com/tailscale/tailscale/blob/v1.96.4/cmd/tailscaled/tailscaled.go)의 실행 경로·인자, 메모리 상태, 로그 전송 금지와 표준 출력·오류의 /dev/null 연결을 검사한다. 기동 전 디스크에 저장된 노드 신원은 허용하지 않는다.
 - AWS CLI는 프로필·자격 파일·HOME을 /dev/null로 격리하고 TMPDIR을 위 tmpfs로 한정한다. AWS CLI v2.41.2에서 버전과 오프라인 input skeleton 출력을 확인했다. 실계정의 임시 자격 및 SecretString 사용 시 파일 쓰기 여부는 이미지에서 합성 응답과 파일 접근 추적으로 추가 검증한다.
 
+## 런타임 파일 권한
+
+가입 서비스는 umask 0077로 자격을 준비하고 네 개 tmpfs의 root 전용 접근 권한(0700)을 확인한다. stdin에 익명 pipe를 연결하고 로그 출력을 차단한 뒤 K3s로 exec하기 직전에만 umask를 0022로 전환한다. containerd에 0077이 상속되면 이미지 루트가 0700으로 풀려 비특권 Pod가 /bin/sh에 접근할 수 없었던 문제를 방지한다. 기존 자격 디렉터리의 권한은 변경하지 않는다.
+
+회귀 검사는 0077로 시작한 자식의 실제 exec 이후 umask와 익명 pipe 전달, 외부 읽기 권한이 열린 tmpfs의 거부를 함께 확인한다. 기존에 잘못 풀린 스냅샷의 권한은 소급 수정하지 않는다. 새 이미지에서 비특권 HTTP Pod의 실행과 응답을 다시 검증한다.
+
 ## 로컬 검사
 
 이 디렉터리에서 `python3 -B -m unittest -v`로 바이트코드 파일 생성 없이 합성 입력과 실제 익명 pipe 전달을 검사한다. 11개 검사 성공을 기대한다. `sh -n homelab-worker-bootstrap`은 systemd를 시작하지 않고 셸 구문만 검사하며 성공 시 출력이 없다.

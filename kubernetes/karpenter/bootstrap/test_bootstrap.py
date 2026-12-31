@@ -168,6 +168,10 @@ class SystemChecks(unittest.TestCase):
                 return "rw,exec" if "OPTIONS" in args else fs[args[-1]]
             cmd.side_effect = lookup
             b.mounts()
+            mode.return_value.st_mode = 0o755
+            with self.assertRaises(ValueError):
+                b.mounts()
+            mode.return_value.st_mode = 0o700
             for directory in ("/etc/rancher/node", "/var/lib/kubelet", "/var/lib/tailscale",
                               b.DATA, b.CONTAINERD):
                 bad = "tmpfs" if directory == b.CONTAINERD else "ext4"
@@ -179,9 +183,11 @@ class Pipe(unittest.TestCase):
     def test_real_exec_stdin(self):
         pid = os.fork()
         if not pid:
+            os.umask(0o077)
             b.K3S = sys.executable
             b.start_agent([sys.executable, "-c", """
 import os,stat
+assert os.umask(0o077) == 0o022
 assert stat.S_ISFIFO(os.fstat(0).st_mode)
 assert open('/proc/self/fd/0','rb').read() == b'x'*64
 """], b"x"*64)

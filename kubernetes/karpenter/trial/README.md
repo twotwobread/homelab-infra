@@ -16,9 +16,17 @@ python3 -B render.py --ami "$AMI" --subnet "$SUBNET" --sg "$SG" --run "$RUN" --o
 - nodepool.json은 CPU·메모리 한도와 자발적 회수 예산을 0으로 둔다. 승인한 실행 절차에서만 한도를 별도로 연다. 정상 회수 검증은 해당 NodeClaim 삭제가 필요하다.
 - pod.json은 karpenter-poc의 cpu-smoke다. 해당 실행 ID가 있는 풀만 선택한다. [Docker Official Images의 BusyBox 1.37 Linux amd64 매니페스트](https://github.com/docker-library/repo-info/blob/master/repos/busybox/remote/1.37.md#busybox137---linux-amd64) digest를 고정한다. 이미지 pull, applet 실행 및 네트워크는 실환경에서 별도 검증한다.
 
+## 재시험용 첫 부팅 수정
+
+기본 명령은 AMI에 포함된 가입 도구를 유지한다. 승인된 기존 이미지의 umask 수정 재시험에서만 렌더 명령에 `--refresh-bootstrap`을 추가한다. 기존 7329ee5의 bootstrap.py와 검토된 수정본 각각의 SHA-256을 렌더러에 고정했다. 새 파일의 해시가 일치할 때만 gzip과 base64로 인코딩한 소스를 userData에 포함한다. 추가 다운로드는 없다.
+
+첫 부팅 시 기존 /usr/local/libexec/homelab-worker.py가 일반 파일이고 기존 해시와 일치해야 한다. 같은 디렉터리에서 복원한 수정본의 해시를 다시 검사하고 root:root, 0755로 설정하여 원자적으로 교체한다. 이후 기존 homelab-worker-bootstrap을 실행한다. 해시 검사가 실패하면 가입을 중단한다. AMI 원본은 바뀌지 않는다.
+
+운영 시험에서는 먼저 nodepool.json의 한도와 회수 예산이 0임을 확인하고 해당 NodePool을 생성한다. 다음으로 nodeclass.json의 EC2NodeClass를 생성한 뒤 준비 상태와 외부 감시기를 확인한다. 승인된 시점에만 한도를 열고 Pod를 생성한다. 디렉터리 전체를 일괄 적용하지 않는다.
+
 ## 검증
 
-같은 디렉터리에서 `python3 -B -m unittest -v`를 실행하면 오프라인 검사 6개가 통과해야 한다. 실제 시험에서 컨텍스트 homelab과 네임스페이스 karpenter-poc를 확인하고, Pod가 Ready가 된 뒤 다음을 별도로 검증한다.
+같은 디렉터리에서 `python3 -B -m unittest -v`를 실행하면 오프라인 검사 8개가 통과해야 한다. 실제 시험에서 컨텍스트 homelab과 네임스페이스 karpenter-poc를 확인하고, Pod가 Ready가 된 뒤 다음을 별도로 검증한다.
 
 1. cpu-smoke에서 nslookup으로 kubernetes.default.svc.cluster.local을 조회한다.
 2. 기존 노드의 승인된 진단 Pod에서 워커 Pod IP의 TCP 8080 경로 /를 조회한다. 결과 본문이 이번 RUN과 일치해야 한다.

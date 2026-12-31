@@ -110,6 +110,8 @@ def start_agent(args, token):
     with open(os.devnull, "wb") as sink:
         os.dup2(sink.fileno(), 1)
         os.dup2(sink.fileno(), 2)
+    # containerd must unpack traversable rootfs directories for non-root Pods.
+    os.umask(0o022)
     os.execve(K3S, args, ENV)
 
 
@@ -140,7 +142,7 @@ def mounts():
     for directory in VOLATILE:
         path = Path(directory)
         require(path.resolve(strict=True) == path and path.is_dir())
-        require(path.stat().st_uid == 0 and not path.stat().st_mode & 0o022)
+        require(path.stat().st_uid == 0 and not path.stat().st_mode & 0o077)
         require(run("/usr/bin/findmnt", "-n", "-o", "FSTYPE", "-M", directory) == "tmpfs")
     require("noexec" not in run("/usr/bin/findmnt", "-n", "-o", "OPTIONS",
                                 "-M", DATA).split(","))

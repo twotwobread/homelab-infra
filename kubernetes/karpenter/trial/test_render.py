@@ -1,4 +1,6 @@
+import hashlib
 import json
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -75,6 +77,46 @@ class Trial(unittest.TestCase):
                 self.assertEqual(json.loads(path.read_text()), self.objects[path.name])
             with self.assertRaises(FileExistsError):
                 render.write(out, self.objects)
+
+    def test_refresh(self):
+        ordinary = self.objects["nodeclass.json"]["spec"]["userData"]
+        self.assertNotIn("PAYLOAD", ordinary)
+        refreshed = render.render(*ARGS, refresh_bootstrap=True)
+        script = refreshed["nodeclass.json"]["spec"]["userData"]
+        self.assertEqual(refreshed["nodepool.json"], self.objects["nodepool.json"])
+        self.assertEqual(refreshed["pod.json"], self.objects["pod.json"])
+        self.assertLess(len(script.encode()), 16384)
+        self.assertNotIn("curl", script)
+        subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+        # Replace only host-specific paths and ownership checks in a disposable directory.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "homelab-worker.py"
+            target.write_bytes(b"previous")
+            stub = root / "homelab-worker-bootstrap"
+            stub.write_text("#!/bin/sh\ntouch called\n")
+            stub.chmod(0o755)
+            script = (script.replace("/usr/local/libexec", str(root))
+                      .replace("$EUID == 0", "1 == 1")
+                      .replace('chown root:root "$tmp"', ':'))
+            def run(source):
+                return subprocess.run(["bash"], input=source, text=True, cwd=root).returncode
+            self.assertNotEqual(run(script), 0)
+            self.assertFalse((root / "called").exists())
+            script = script.replace(render.OLD_SHA, hashlib.sha256(b"previous").hexdigest())
+            self.assertNotEqual(run(script.replace(render.NEW_SHA, "0"*64)), 0)
+            self.assertFalse((root / "called").exists())
+            self.assertEqual(target.read_bytes(), b"previous")
+            self.assertEqual(run(script), 0)
+            self.assertTrue((root / "called").exists())
+            self.assertEqual(target.read_bytes(), (render.ROOT / "bootstrap/bootstrap.py").read_bytes())
+            self.assertEqual(target.stat().st_mode & 0o777, 0o755)
+            self.assertFalse(list(root.glob(".worker.*")))
+
+    def test_reject_changed_bootstrap(self):
+        with patch.object(Path, "read_bytes", return_value=b"unreviewed"):
+            with self.assertRaises(ValueError):
+                render.refresh_script()
 
     def test_template_change(self):
         with patch.object(Path, "read_bytes", return_value=b"unexpected: input"):

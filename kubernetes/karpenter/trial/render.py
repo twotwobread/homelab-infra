@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Render a closed CPU trial. No Kubernetes or AWS API access."""
 import argparse
+import base64
+import gzip
 from datetime import datetime
 import hashlib
 import json
@@ -30,7 +32,40 @@ def template(key, run):
     return obj
 
 
-def render(ami, subnet, sg, run):
+OLD_SHA = "4a05eb6a51fc8145d801cee25ea25e524fbeb5633f9a1e9bd9f8b4dfef1a54ac"
+NEW_SHA = "d879387bcbad2c24d6eac56b13c7d1f7c81d92279b9be264cb449c378220a826"
+
+
+def refresh_script():
+    raw = (ROOT / "bootstrap/bootstrap.py").read_bytes()
+    if hashlib.sha256(raw).hexdigest() != NEW_SHA:
+        raise ValueError("review bootstrap revision before embedding")
+    payload = base64.encodebytes(gzip.compress(raw, mtime=0)).decode()
+    script = f"""#!/bin/bash
+set -euo pipefail
+set +x
+umask 077
+cd /usr/local/libexec
+file=homelab-worker.py
+[[ $EUID == 0 && -f "$file" && ! -L "$file" && -x ./homelab-worker-bootstrap ]]
+echo '{OLD_SHA}  homelab-worker.py' | sha256sum --check --status
+tmp=$(mktemp .worker.XXXXXXXX)
+trap 'rm -f -- "$tmp"' EXIT
+base64 -d <<'PAYLOAD' | gzip -d > "$tmp"
+{payload}PAYLOAD
+echo "{NEW_SHA}  $tmp" | sha256sum --check --status
+chown root:root "$tmp"
+chmod 0755 "$tmp"
+mv -fT -- "$tmp" "$file"
+trap - EXIT
+exec /usr/local/libexec/homelab-worker-bootstrap
+"""
+    if len(script.encode()) >= 16384:
+        raise ValueError("EC2 user data too large")
+    return script
+
+
+def render(ami, subnet, sg, run, refresh_bootstrap=False):
     for prefix, value in (("ami", ami), ("subnet", subnet), ("sg", sg)):
         if not re.fullmatch(prefix + "-[0-9a-f]{17}", value) or value.endswith("0" * 17):
             raise ValueError("invalid launch identifier")
@@ -40,6 +75,8 @@ def render(ami, subnet, sg, run):
     datetime.strptime(match[1], "%Y%m%dT%H%M%SZ")
     nodeclass = template("workers/nodeclass.yaml", run)
     spec = nodeclass["spec"]
+    if refresh_bootstrap:
+        spec["userData"] = refresh_script()
     spec["amiSelectorTerms"] = [{"id": ami}]
     spec["subnetSelectorTerms"] = [{"id": subnet}]
     spec["securityGroupSelectorTerms"] = [{"id": sg}]
@@ -85,11 +122,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     for option in ("ami", "subnet", "sg", "run"):
         parser.add_argument("--" + option, required=True)
+    parser.add_argument("--refresh-bootstrap", action="store_true")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        write(args.out, render(args.ami, args.subnet, args.sg, args.run))
+        write(args.out, render(args.ami, args.subnet, args.sg, args.run, args.refresh_bootstrap))
     except (OSError, ValueError, yaml.YAMLError):
         parser.exit(1, "Render failed. Do not use partial output.\n")
     print("Rendered three private JSON files. Pool closed. No API calls made.")

@@ -42,7 +42,7 @@ def identity():
     require(aws('sts', 'get-caller-identity')['Account'] == ACCOUNT, 'account mismatch')
 
 
-def instances(run, start, *args):
+def instances(run, start, *args, previously_seen=()):
     found = {}
     for reservation in aws('ec2', 'describe-instances', *args)['Reservations']:
         require(reservation['OwnerId'] == ACCOUNT, 'reservation owner mismatch')
@@ -57,8 +57,13 @@ def instances(run, start, *args):
             require(len(labels) == len(row['Tags']) and
                     labels.get('karpenter.sh/nodepool') in (provider_pool, '') and
                     expected.items() <= labels.items(), 'ownership tags mismatch')
-            require(row['InstanceType'] == 't3.small' and
-                    row.get('IamInstanceProfile', {}).get('Arn') == PROFILE and
+            # EC2 can omit the profile after termination. Only discovery receives
+            # prior verified IDs. The final per-ID check always requires the ARN.
+            profile = row.get('IamInstanceProfile')
+            verified = isinstance(profile, dict) and profile.get('Arn') == PROFILE
+            detached = ('IamInstanceProfile' not in row and iid in previously_seen
+                        and row['State']['Name'] == 'terminated')
+            require(row['InstanceType'] == 't3.small' and (verified or detached) and
                     re.fullmatch(REGION + '[a-z]', row['Placement'].get('AvailabilityZone', '')),
                     'instance contract mismatch')
             launched = datetime.fromisoformat(row['LaunchTime'].replace('Z', '+00:00'))
@@ -113,7 +118,8 @@ def scan(run, directory, confirm, now):
         state = json.loads(path.read_text()) if path.exists() else {
             'seen': [], 'terminated': [], 'volumes': [], 'interfaces': [], 'attachments': {}}
         identity()
-        rows = instances(run, start, '--filters', 'Name=tag:HomelabRun,Values=' + run)
+        rows = instances(run, start, '--filters', 'Name=tag:HomelabRun,Values=' + run,
+                         previously_seen=set(state['seen']))
         state['seen'] = sorted(set(state['seen']) | rows.keys())
         for iid, row in rows.items():
             if row['State']['Name'] == 'terminated' and iid not in state['terminated']:

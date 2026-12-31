@@ -177,3 +177,32 @@ class GuardTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.scan(2400, RUN)
         self.assertFalse(self.killed)
+
+    def test_profile_removed_after_verified_termination(self):
+        self.scan()
+        row = self.instances[0]
+        del row['IamInstanceProfile']
+        row['State']['Name'] = 'terminated'
+        self.assertTrue(self.scan(2500, RUN)['aws_clear'])
+        self.assertFalse(self.killed)
+
+    def test_missing_profile_never_authorizes_termination(self):
+        self.scan()
+        row = self.instances[0]
+        del row['IamInstanceProfile']
+        for state in ('running', 'stopped', 'shutting-down'):
+            row['State']['Name'] = state
+            with self.assertRaises(ValueError):
+                self.scan(2500, RUN)
+        row['State']['Name'] = 'terminated'
+        for override in ({'InstanceId': J}, {'IamInstanceProfile': None},
+                         {'IamInstanceProfile': {}}, {'IamInstanceProfile': {'Arn': 'other'}},
+                         {'Tags': []}):
+            self.instances = [dict(row, **override)]
+            with self.assertRaises(ValueError):
+                self.scan(2500, RUN)
+        self.instances = [worker()]
+        self.recheck = [row]
+        with self.assertRaises(ValueError):
+            self.scan(2500, RUN)
+        self.assertFalse(self.killed)
