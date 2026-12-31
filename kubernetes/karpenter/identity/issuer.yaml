@@ -1,0 +1,47 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: karpenter-phase2-issuer
+  namespace: karpenter
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: karpenter-phase2
+  namespace: karpenter
+rules:
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    resourceNames: ["karpenter-phase2-issuer"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: karpenter-phase2
+  namespace: karpenter
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: karpenter-phase2
+subjects:
+  - kind: ServiceAccount
+    name: cert-manager
+    namespace: cert-manager
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: karpenter-phase2
+  namespace: karpenter
+spec:
+  vault:
+    server: https://nika.tail132c0e.ts.net:8200
+    path: karpenter-phase2-pki/sign/controller-test
+    auth:
+      kubernetes:
+        mountPath: /v1/auth/karpenter-phase2-kubernetes
+        role: controller-test
+        serviceAccountRef:
+          name: karpenter-phase2-issuer

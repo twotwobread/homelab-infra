@@ -48,7 +48,7 @@ for folder, kinds in [('workers', {'EC2NodeClass', 'NodePool'}), ('tests', {'Nam
         if obj['kind'] == 'NodePool':
             assert obj['spec']['limits']['cpu'] == '0'
 values = yaml.safe_load((root.parent/'karpenter/controller-values.yaml').read_text())
-assert values['replicas'] == 0
+assert values['replicas'] == 1
 expected = 'a' * 40
 rendered = module.render(expected)
 assert rendered['metadata']['name'] == 'karpenter'

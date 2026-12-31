@@ -5,8 +5,8 @@
   "coreCommit": "8fb3abde2be3111cd26e0c0f45ac0babdeb8e9c0",
   "chartDigest": "sha256:5cbfa7669966457b42de2d52f7c4b743324603275af0d9343369cfd7da7c769b",
   "k3sVersion": "v1.36.5+k3s1",
-  "controllerImage": "public.ecr.aws/karpenter/controller:1.15.1",
-  "controllerImageDigest": null,
+  "controllerImage": "localhost/homelab/karpenter:1.15.5-ra1",
+  "controllerImageDigest": "sha256:df38a320acc5e53a5ac4c4042c97595b05790233e7f7a5abdfdc314cb986b251",
   "bootstrapAMI": null,
   "tailscaleVersion": null
 }

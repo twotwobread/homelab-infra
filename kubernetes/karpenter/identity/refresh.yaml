@@ -1,0 +1,84 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: karpenter-controller-reviewer
+  namespace: cert-manager
+rules:
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    resourceNames: ["karpenter-controller-reviewer"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: karpenter-controller-reviewer
+  namespace: cert-manager
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: karpenter-controller-reviewer
+subjects:
+  - kind: ServiceAccount
+    name: karpenter-controller-reviewer
+    namespace: cert-manager
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: karpenter-reviewer-refresh
+  namespace: cert-manager
+spec:
+  schedule: "17 */12 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 180
+      backoffLimit: 2
+      template:
+        spec:
+          nodeSelector:
+            kubernetes.io/hostname: minipc
+          hostAliases:
+            - ip: 100.64.29.60
+              hostnames: ["nika.tail132c0e.ts.net"]
+          serviceAccountName: karpenter-controller-reviewer
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: refresh
+              image: docker.io/library/python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
+              command: ["python", "-IB", "/script/refresh-reviewer.py"]
+              resources:
+                requests: {cpu: 10m, memory: 32Mi}
+                limits: {cpu: 150m, memory: 64Mi}
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities: {drop: ["ALL"]}
+              volumeMounts:
+                - {name: identity, mountPath: /identity, readOnly: true}
+                - {name: script, mountPath: /script, readOnly: true}
+          volumes:
+            - name: identity
+              projected:
+                defaultMode: 288
+                sources:
+                  - serviceAccountToken: {path: api, expirationSeconds: 600}
+                  - serviceAccountToken: {path: vault, expirationSeconds: 600, audience: "vault://karpenter/reviewer"}
+                  - configMap:
+                      name: kube-root-ca.crt
+                      items:
+                        - {key: ca.crt, path: ca.crt}
+            - name: script
+              configMap: {name: karpenter-reviewer-script}
