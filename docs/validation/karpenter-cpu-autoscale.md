@@ -57,6 +57,7 @@ AWS 정책 원복 뒤 필수 anti-affinity를 제거하고 두 복제본을 Mini
 ## 회수와 비용
 
 - 임시 IAM 정책 한 건을 삭제하고 기존 로컬 state 기준 Terraform 변경 0건을 확인했다. 워커 종료와 EBS, ENI, 시작 템플릿, Tailscale 기기, 노드 암호 Secret 부재를 확인했다. 두 시험의 전용 네임스페이스와 시험 CR도 제거했다.
+- 00:06까지 AMI 등록 해제와 스냅샷 삭제를 확인했다. 빌더는 약 6분 만에 종료됐지만 분리된 EBS는 45분 시점에도 삭제 중이었다. 00:22:17 독립 검증에서 볼륨 부재까지 확인했다. 종료 요청 시각과 AWS 목록에서 사라진 시각을 구분한다.
 - [서울 EC2 가격표](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/ap-northeast-2/index.csv)와 [VPC 가격표](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonVPC/current/ap-northeast-2/index.csv)의 시험 당시 단가를 사용했다. t3.small 시간당 USD 0.026, IPv4 0.005, gp3 GB당 월 0.0912, 스냅샷 GB당 월 0.05다.
 - 빌더 7분과 워커 9분으로 올림한 합산 960초, 디스크 합산 2시간과 스냅샷 1시간을 가정하면 약 USD 0.011이다. 730시간 기준 8 GiB 전체를 적용한 시나리오 추정이다. 세금, 데이터 전송, CPU 크레딧 등은 제외했다. 목표 USD 5는 강제 상한이 아니며 실제 청구액은 미확인이다.
 
