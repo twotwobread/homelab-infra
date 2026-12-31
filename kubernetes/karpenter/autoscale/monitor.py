@@ -62,11 +62,32 @@ def sample(items, run):
 
 
 def observe(run):
-    data = subprocess.check_output([
-        "kubectl", "--context", "homelab", "-n", "karpenter-poc", "--request-timeout=10s",
-        "get", "hpa,deploy,pods,nodeclaims", "-l", LABEL + "=" + run, "-o", "json"
-    ], timeout=45)
-    return sample(json.loads(data)["items"], run)
+    cmd = ["kubectl", "--context", "homelab", "-n", "karpenter-poc", "--request-timeout=10s", "get"]
+    data = subprocess.check_output(
+        cmd + ["hpa,deploy,pods,nodeclaims", "-l", LABEL + "=" + run, "-o", "json"],
+        timeout=45, stderr=subprocess.DEVNULL)
+    items = json.loads(data)["items"]
+    row = sample(items, run)
+    # A healthy aggregate can mask a Ready replica without metrics. Join by name
+    # in the same namespace; the metrics API need not propagate workload labels.
+    try:
+        result = subprocess.check_output(cmd + ["pods.metrics.k8s.io", "-o", "json"],
+                                         timeout=15, stderr=subprocess.DEVNULL)
+        metrics = json.loads(result)["items"]
+        if not isinstance(metrics, list):
+            raise ValueError("invalid pod metrics")
+        measured = {m["metadata"]["name"] for m in metrics
+                    if m["containers"] and all(c.get("usage", {}).get("cpu") not in (None, "")
+                                               for c in m["containers"])}
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
+        row["ready_missing_cpu"] = None
+        row["warnings"].append("POD_METRICS_UNAVAILABLE")
+    else:
+        row["ready_missing_cpu"] = sum(p["metadata"]["name"] not in measured for p in items
+                                       if p["kind"] == "Pod" and ready(p))
+        if row["ready_missing_cpu"]:
+            row["warnings"].append("MISSING_POD_CPU")
+    return row
 
 
 def main():

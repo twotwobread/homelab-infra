@@ -1,5 +1,10 @@
+from contextlib import redirect_stdout
+from io import StringIO
+import json
+import subprocess
 import unittest
-from monitor import LABEL, estimate, sample
+from unittest.mock import patch
+from monitor import LABEL, estimate, main, observe, sample
 
 RUN = "cpu-20261231T000000Z-1234abcd"
 
@@ -39,3 +44,45 @@ class MonitorTests(unittest.TestCase):
         self.items[0]["metadata"]["labels"].clear()
         with self.assertRaises(ValueError):
             sample(self.items, RUN)
+
+
+    def test_ready_pod_metrics(self):
+        self.items[0]["status"] = {"currentMetrics": [
+            {"resource": {"name": "cpu", "current": {"averageUtilization": 103}}}]}
+        for name in ("private-home", "private-cloud", "private-pending"):
+            pod = item("Pod")
+            pod["metadata"]["name"] = name
+            if name != "private-pending":
+                pod["status"] = {"conditions": [{"type": "Ready", "status": "True"}]}
+            self.items.append(pod)
+        data = json.dumps({"items": self.items})
+        def metric(name, usage):
+            return {"metadata": {"name": name}, "containers": [{"usage": usage}]}
+        home = metric("private-home", {"cpu": "0"})
+        cloud = metric("private-cloud", {"cpu": "25m"})
+        for metrics, missing in [
+                ([], 2), ([home], 1), ([home, metric("private-cloud", {"memory": "3Mi"})], 1),
+                ([home, metric("unrelated", {"cpu": "12m"})], 1), ([home, cloud], 0)]:
+            with patch("monitor.subprocess.check_output",
+                       side_effect=[data, json.dumps({"items": metrics})]) as get:
+                row = observe(RUN)
+            self.assertEqual(row["cpu_percent"], 103)
+            self.assertEqual(row["ready_missing_cpu"], missing)
+            self.assertEqual("MISSING_POD_CPU" in row["warnings"], bool(missing))
+            self.assertNotIn("private-", str(row))
+            self.assertIn("pods.metrics.k8s.io", get.call_args.args[0])
+
+    def test_metrics_failure_preserves_stop(self):
+        self.items.extend([item("NodeClaim"), item("NodeClaim")])
+        for failure in (subprocess.TimeoutExpired("private-name", 1),
+                        subprocess.CalledProcessError(1, "private-name"), "invalid", "{}"):
+            output = StringIO()
+            with patch("monitor.subprocess.check_output",
+                       side_effect=[json.dumps({"items": self.items}), failure]), \
+                    patch("sys.argv", ["monitor.py", RUN]), redirect_stdout(output):
+                self.assertEqual(main(), 2)
+            row = json.loads(output.getvalue())
+            self.assertIsNone(row["ready_missing_cpu"])
+            self.assertIn("POD_METRICS_UNAVAILABLE", row["warnings"])
+            self.assertIn("EXTRA_CLAIM", row["warnings"])
+            self.assertNotIn("private-name", output.getvalue())
