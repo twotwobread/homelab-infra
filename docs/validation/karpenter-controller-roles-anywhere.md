@@ -74,3 +74,13 @@ MiniPC의 인증된 Paseo 터미널에서 K3s 내부 default context, karpenter�
 #23 병합 SHA 380ecd7로 Argo CD Synced/Healthy, 컨트롤러 1/1과 워커 리소스 0개를 확인했다. 시험 AWS 리소스 4개와 시험 Pod, 인증서, Secret, Issuer, 시험 계정 및 관련 Kubernetes RBAC를 회수했다. 시험 leaf 4개를 Vault에서 폐기했다. 시험 CA와 마운트는 보존했다.
 
 최초 Pod에서 IAM ListInstanceProfiles 권한 부족과 조직 정책의 Pricing GetProducts 거부가 반복됐다. 1.15.5 소스에서 isolatedVPC 설정이 [프로필 정리 컨트롤러 등록](https://github.com/aws/karpenter-provider-aws/blob/v1.15.5/pkg/controllers/controllers.go)과 [온디맨드 가격 갱신](https://github.com/aws/karpenter-provider-aws/blob/v1.15.5/pkg/providers/pricing/pricing.go)을 건너뛰는 것을 확인했다. 이 설정을 활성화하고 Pricing 허용도 제거한다. 따라서 기본 제공 온디맨드 가격이 오래될 수 있다. 추후 워커 실험 전 가격과 인스턴스 프로필 관리 방식을 별도로 검토한다.
+
+### 2026-12-31 최종 컨트롤러 검증
+
+#24 병합 ae7e075를 Argo CD가 동기화했다. 07:34:05 UTC에 시작된 MiniPC의 컨트롤러가 Ready 1/1이다. 새 Pod에서 IAM과 Pricing 접근 오류가 사라졌다. IAM 목록 권한은 추가하지 않았다. 운영 역할의 Pricing 허용 제거 후 AWS Terraform 계획 차이는 없었다. NodePool, NodeClaim, EC2NodeClass, 종료 완료 외 서울 EC2 인스턴스는 모두 0개였다.
+
+CloudTrail의 07:34:06 UTC CreateSession 공개 인증서와 운영 CertificateRequest 발급 인증서가 일치했다. 최초 세션 만료는 07:49:06이다. 07:34:25에 DescribeInstanceTypes 조회가 성공했다. [컨트롤러의 시작 시 연결 검사](https://github.com/aws/karpenter-provider-aws/blob/v1.15.5/pkg/operator/operator.go)는 같은 API를 DryRun으로 호출해 Client.DryRunOperation을 기대한다. 검사기는 이 조합만 제외하고 별도 조회 성공을 요구한다. 실제 첫 호출 중 일반 조회는 HTTP 200 18건이고 DryRun은 1건이다.
+
+배포 약 25시간 후 노트북의 사용자 타이머가 최초 Pod UID와 인증서 리비전 증가, 리뷰어 정기 실행, 최초 인증서 만료 이후의 AWS 세션과 EC2 조회를 검사하도록 설정했다. 노트북 세션과 VPN, AWS 조회 자격이 필요하다. 예약 자체는 통과 증거가 아니다. MiniPC에는 컨트롤러 이미지 사본과 체크섬을 별도로 보존했다.
+
+첫 세션 만료 후 같은 Pod에서 07:49:25 UTC에 새 900초 세션이 발급됐다. 07:50:27 DescribeInstances 성공을 CloudTrail에서 확인했다. 동일 인증서와 역할을 대조했고 Pod UID는 최초와 같으며 재시작은 0회였다. 이는 컨트롤러의 세션 갱신 증거다. 실제 운영 leaf 교체는 25시간 후 검증 대상이다.
