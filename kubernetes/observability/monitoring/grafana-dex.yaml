@@ -11,7 +11,10 @@ grafana:
       secretKeyRef: {name: obs-grafana-dex, key: approved-sub}
   grafana.ini:
     server:
-      root_url: http://localhost:3000/
+      root_url: https://nika.tail132c0e.ts.net:8443/grafana/
+      serve_from_sub_path: false
+    security:
+      cookie_secure: true
     auth:
       disable_login_form: false
       oauth_allow_insecure_email_lookup: false
