@@ -32,21 +32,20 @@ sudo -u postgres psql -X -h /var/run/postgresql -p 5432 -d chit
 \q
 ```
 
-Chit의 검증된 릴리스에 포함된 Goose 마이그레이션을 전용 계정 `chit_migrator`로 DB `chit`에 실행한다. 호스트의 루프백 또는 승인된 SSH 포워딩만 사용한다. API를 연결하기 전에 마이그레이션 계정으로 아래 SQL을 실행한다. 이 단계는 Goose 버전 테이블이 새로 생성될 때마다 필요하다.
+Chit의 검증된 릴리스에 포함된 Goose 마이그레이션을 전용 계정 `chit_migrator`로 DB `chit`에 실행한다. 호스트의 루프백 또는 승인된 SSH 포워딩만 사용한다. API 연결을 계속 닫아 둔 상태에서 같은 DB와 마이그레이션 계정으로 psql의 `-X -f restrict-goose.sql`을 실행한다. [회수 SQL](restrict-goose.sql)은 Goose 이력 테이블과 ID 시퀀스의 권한을 함께 회수한다. 어느 한 객체라도 없으면 트랜잭션이 취소된다. 이력이 재생성될 때도 회수하고 검증한 뒤에만 API를 연결한다. 런타임에는 `chit_api`만 공급하고 새 관리용 객체는 별도로 권한을 검토한다.
 
-```sql
-REVOKE ALL ON TABLE public.goose_db_version FROM chit_api;
-SELECT has_schema_privilege('chit_api', 'public', 'CREATE'),
-       has_table_privilege('chit_api', 'public.goose_db_version', 'UPDATE');
-```
+## 승인과 권한 회수
 
-두 결과가 모두 false여야 한다. API에는 `chit_api` 자격 증명만 제공한다. 새 운영 테이블에는 기본 DML 권한이 부여되므로 관리용 테이블은 별도로 권한을 회수한다. 연결 테스트에서 API 계정의 앱 조회 성공과 DDL 거부를 확인한다.
+`1149f3a`의 설치 승인자는 준비된 패키지 하나를 격리 fixture에 설치할 권한을 다룬다. 이 후보와 DB 초기화를 연결하는 운영 통합 시험은 별도다. 기존 MiniPC에서는 설치 절차를 건너뛰고 운영자가 먼저 클러스터·포트·데이터 경로·소유자를 대조한다. 기존 Chit 객체 또는 데이터가 발견되면 중단하고 해당 상태에 맞는 변경을 별도 검토한다.
+
+운영 전에는 대상과 후보 SHA, 점검 시간, 허용 동작, 설정 복원 위치를 승인 기록 하나로 묶는다. 반복 점검은 이미 승인된 읽기 전용 조회 경로에서 수행한다. 역할 생성과 인증서 배치는 운영자가 승인한 일회 작업으로 한정한다. 자동화가 필요하면 별도 검토한 고정 작업만 허용하고 전용 principal과 단기 SSH 인증서로 승인 시간에만 접근한다. 완료·실패 시 활성 세션을 닫고 미사용 승인과 새 서명 권한을 회수한다. 승인 및 실행 결과를 보존한다.
+
+Vault 접근은 소비자별로 나눈다. 앱은 API 암호와 신뢰 CA, 마이그레이션 작업은 해당 DB 암호, 백업 서비스는 해당 버킷 키와 암호만 읽도록 승인한다. 복구 담당자는 읽기 전용 버킷 키와 별도 보관한 복호화 암호를 점검 시간에 수령한다. 적용 전 기존 정책, 배포 신원과 비밀 공급 경로를 대조하고 공급 중단·회전·재기동을 시험한다. 이 문서는 Vault·SSH 정책 적용 승인을 부여하지 않는다.
 
 ## 운영 연결 전 조건
 
 - 운영자가 별도 신뢰 채널에서 CA 지문을 대조한 뒤 공개 CA PEM을 앱에 읽기 전용 파일로 마운트하고 `sslrootcert`로 경로를 지정한다. 서버 개인키는 DB 호스트에서 postgres 소유 0600으로 관리하고 CA 서명키는 발급 측에 보관한다. API에는 CA와 API 계정 자격만 공급한다.
-- 인수 기록에서 Chit bc83a8e의 SQL Up 48개와 논리 복원이 확인됐다. 실제 Goose 실행, Vault·R2 인증, 암호화 백업과 격리 물리 복원은 미검증이다.
-
+- [TLS 설정](tls.conf.example)의 인증서 파일에는 서버 인증서와 필요한 중간 인증서 체인을 제공한다. 보안 관리자가 승인한 사설 DNS 이름을 SAN으로 발급하고 유효기간과 갱신 책임을 확인한다. `postgresql.conf`에서 검토한 TLS 설정을 include하고 [HBA 예시](pg_hba.conf.example)의 API_SOURCE_CIDR를 실제 관찰 범위로 치환한다. 기존 규칙과 복제·관리 경로를 검토하고 광범위한 선행 허용이 없는지 확인한다. 변경 전 설정을 보관하고 로컬 관리자 세션에서 `pg_hba_file_rules.error`와 `pg_file_settings.error`를 점검한다.
 - `/etc/pgbackrest/pgbackrest.conf`의 stanza `chit`에서 실제 외부 백업과 격리된 복구를 확인한다. 데이터와 별도로 서버 설정과 복호화 키의 복구 절차도 준비한다.
 - 호스트에서 관찰한 **실제** K3s 출발지와 DB 전용 사설 주소를 확인한다. Pod가 노드 주소로 변환되는 경우 CIDR만으로 워크로드를 구분할 수 없다. Pod 송신 정책과 호스트 방화벽을 함께 제한한다.
 - 승인된 사설 주소에만 추가로 바인딩한다. TLS 인증서와 CA를 준비하고 pg_hba.conf에는 해당 출발지만 `hostssl`, DB `chit`, 역할 `chit_api`, `scram-sha-256`으로 허용한다. 클라이언트는 인증서 SAN과 일치하는 DNS 이름 및 `sslmode=verify-full`을 사용한다. 평문, 잘못된 CA, 다른 출발지와 원격 마이그레이션 계정의 접근 거부를 확인한다. 인터넷과 Ingress에 DB를 공개하지 않는다.
@@ -60,10 +59,4 @@ SELECT has_schema_privilege('chit_api', 'public', 'CREATE'),
 
 ## 로컬 리허설
 
-이 저장소 루트에서 아래 명령을 실행한다. Chit 저장소의 확인한 커밋과 로컬 Docker 이미지 `postgres:16-alpine`이 필요하다. 임시 DB는 네트워크를 차단하고 종료 시 제거한다.
-
-```sh
-hosts/minipc/chit-postgres/smoke.sh "$CHIT_CHECKOUT" "$CHIT_COMMIT"
-```
-
-초기화 재실행 거부, 트랜잭션형 SQL Up 구문, 런타임 계정의 쓰기와 DDL 거부, 합성 행의 논리 복원을 검사한다. 실제 Goose 버전 기록, MiniPC 접속 권한과 [R2 물리 복구](R2.md)는 별도 검증 대상이다.
+[격리 실행 절차](DRILL.md)에서 실제 Goose, 사설 TLS, 암호화 물리 백업 및 복원을 시험한다. 기존 `smoke.sh`는 트랜잭션형 SQL Up과 논리 복원의 빠른 검사에 사용한다.
