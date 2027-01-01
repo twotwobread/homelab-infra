@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chit-cloudflared
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: chit-cloudflared
+  template:
+    metadata:
+      labels:
+        app: chit-cloudflared
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: cloudflared
+          image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+          args: [tunnel, --no-autoupdate, --config, /etc/tunnel/config.yml, --metrics, "0.0.0.0:2000", run]
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 2000
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: config, mountPath: /etc/tunnel, readOnly: true}
+            - {name: credentials, mountPath: /etc/credentials, readOnly: true}
+      volumes:
+        - name: config
+          configMap:
+            name: chit-cloudflared
+        - name: credentials
+          secret:
+            secretName: chit-tunnel-credentials
+            defaultMode: 0440
+            items:
+              - {key: credentials.json, path: credentials.json}
