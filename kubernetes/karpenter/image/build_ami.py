@@ -174,8 +174,14 @@ class Builder:
             time.sleep(15)
         require(im['ImageId'] == aid and im['Name'] == 'homelab-' + self.run and not im['Public']
                 and im['Architecture'] == 'x86_64' and im['RootDeviceName'] == '/dev/sda1', 'image')
-        root, = im['BlockDeviceMappings']
-        require(root['DeviceName'] == im['RootDeviceName'], 'mapping')
+        # Ubuntu may retain two virtual instance-store mappings in the AMI.
+        mappings = im['BlockDeviceMappings']
+        root, = [m for m in mappings if m['DeviceName'] == im['RootDeviceName']]
+        require(set(root) == {'DeviceName', 'Ebs'}, 'root mapping')
+        extra = [m for m in mappings if m['DeviceName'] != im['RootDeviceName']]
+        require(not extra or (len(extra) == 2 and
+                dict(DeviceName='/dev/sdb', VirtualName='ephemeral0') in extra and
+                dict(DeviceName='/dev/sdc', VirtualName='ephemeral1') in extra), 'virtual mappings')
         sid = root['Ebs']['SnapshotId']
         snap, = self.ec.describe_snapshots(OwnerIds=['self'], SnapshotIds=[sid])['Snapshots']
         for obj in (im, snap):

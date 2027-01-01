@@ -121,6 +121,24 @@ class Build(TestCase):
             self.b.execute(self.request)
         self.ec.terminate_instances.assert_not_called()
 
+    def test_image_mappings(self):
+        root, = self.image['BlockDeviceMappings']
+        first = dict(DeviceName='/dev/sdb', VirtualName='ephemeral0')
+        second = dict(DeviceName='/dev/sdc', VirtualName='ephemeral1')
+        for mappings in ([root], [second, root, first]):
+            with mock.patch.dict(self.image, BlockDeviceMappings=mappings):
+                self.assertEqual(self.b.verify(AMI, VOL), SNAP)
+        self.ec.describe_snapshots.reset_mock()
+        for bad in ([], [first, second], [root, first], [root, root], [root, first, first],
+                    [root, first, second, second], [root, first, dict(second, Ebs=root['Ebs'])],
+                    [root, first, dict(second, DeviceName='/dev/sdd')],
+                    [root, first, dict(second, VirtualName='ephemeral2')],
+                    [dict(root, VirtualName='ephemeral0')]):
+            with self.subTest(mappings=bad), mock.patch.dict(self.image, BlockDeviceMappings=bad):
+                with self.assertRaises(ValueError):
+                    self.b.verify(AMI, VOL)
+        self.ec.describe_snapshots.assert_not_called()
+
     def test_metadata(self):
         for resource, key, bad in [(self.image, 'Public', True), (self.image, 'Tags', []),
                                    (self.snap, 'OwnerId', 'other'), (self.snap, 'VolumeId', 'other'),
