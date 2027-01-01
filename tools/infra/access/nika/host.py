@@ -15,6 +15,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 SRC = Path(__file__).resolve().parents[1]
@@ -141,14 +142,28 @@ def content(ca):
             CFG / "ca.pub": ca + "\n", CFG / "site.json": json.dumps({"host": IP, "vault": VAULT}) + "\n"}
 
 
-def verify(ca):
+def revoked_config(ca):
+    active = content(ca)[CFG / "sshd.conf"]
+    return f"DenyUsers {USER}\n" + active.replace(f"TrustedUserCAKeys {CFG}/ca.pub", "TrustedUserCAKeys none")
+
+
+def pause_receipt(ca):
+    return json.dumps([pwd.getpwnam(USER).pw_uid, ca, host_public()]) + "\n"
+
+
+def verify(ca, transition=False):
+    """During interrupted transitions accept only the two exact managed variants."""
     trusted(CFG, True)
     for path, text in content(ca).items():
+        if transition and path == SUDO and not os.path.lexists(path):
+            continue
         trusted(path)
+        if transition and path == CFG / "sshd.conf" and path.read_text() == revoked_config(ca):
+            continue
         need(path.read_text() == text, f"conflict at {path}")
     trusted(HOME, True)
     account = pwd.getpwnam(USER)
-    need(account.pw_dir == str(HOME) and account.pw_shell == str(SERVER) and not any(HOME.iterdir())
+    need(account.pw_dir == str(HOME) and account.pw_shell in ({str(SERVER), "/usr/sbin/nologin"} if transition else {str(SERVER)}) and not any(HOME.iterdir())
          and call("getent", "shadow", USER).split(":")[1] == "*"
          and call("id", "-Gn", USER) == USER, "dedicated account drift")
     info = STATE.lstat()
@@ -161,14 +176,22 @@ def verify(ca):
     trusted(CFG / "managed")
     need((CFG / "managed").read_text() == str(account.pw_uid) + "\n", "missing installation receipt")
     call("visudo", "-c")
-    rules = {line.strip().replace("\\:", ":").replace("\\=", "=") for line in call("sudo", "-l", "-U", USER).splitlines()
-             if line.lstrip().startswith("(")}
-    need(rules == {"(nobody) NOPASSWD: /usr/bin/dpkg-query -W -f=${db:Status-Status} postgresql-16",
-                   "(postgres) NOPASSWD: /usr/lib/postgresql/16/bin/pg_isready -q -h /var/run/postgresql -p 5432"},
-         "unexpected effective sudo rules")
+    if not transition:
+        verify_active_sudo()
     call("/usr/sbin/sshd", "-t", "-f", str(CFG / "sshd.conf"))
     need(call("systemctl", "show", "-p", "FragmentPath", "--value", UNIT.name) == str(UNIT)
          and not call("systemctl", "show", "-p", "DropInPaths", "--value", UNIT.name), "unit override")
+
+
+def sudo_rules():
+    return {line.strip().replace("\\:", ":").replace("\\=", "=") for line in call("sudo", "-l", "-U", USER).splitlines()
+             if line.lstrip().startswith("(")}
+
+
+def verify_active_sudo():
+    need(sudo_rules() == {"(nobody) NOPASSWD: /usr/bin/dpkg-query -W -f=${db:Status-Status} postgresql-16",
+                   "(postgres) NOPASSWD: /usr/lib/postgresql/16/bin/pg_isready -q -h /var/run/postgresql -p 5432"},
+         "unexpected effective sudo rules")
 
 
 def listeners():
@@ -206,7 +229,93 @@ def create(ca):
     file(CFG / "managed", str(account.pw_uid) + "\n", 0o600)
 
 
-def main(args):
+def publish(path, text, mode, replace=False):
+    # sudo ignores dotted filenames. Publish only complete files at the active path.
+    with tempfile.NamedTemporaryFile(mode="w", prefix=".homelab-", dir=path.parent, delete=False) as tmp:
+        staged = Path(tmp.name)
+        try:
+            tmp.write(text)
+            tmp.flush()
+            os.fchmod(tmp.fileno(), mode)
+            os.fsync(tmp.fileno())
+            if replace:
+                os.replace(staged, path)
+            else:
+                os.link(staged, path)
+        finally:
+            staged.unlink(missing_ok=True)
+
+
+def stopped():
+    for prop, expected in (("ActiveState", "inactive"), ("UnitFileState", "disabled"), ("MainPID", "0")):
+        need(call("systemctl", "show", "-p", prop, "--value", UNIT.name) == expected,
+             "unit is not fully stopped and disabled")
+    need(not listeners(), "port still listening")
+
+
+def check_revoked(ca):
+    stopped()
+    verify(ca, transition=True)
+    need((CFG / "sshd.conf").read_text() == revoked_config(ca) and not os.path.lexists(SUDO)
+         and pwd.getpwnam(USER).pw_shell == "/usr/sbin/nologin", "incomplete revocation")
+    effective = call("/usr/sbin/sshd", "-T", "-f", str(CFG / "sshd.conf"), "-C",
+                     f"user={USER},host=nika,addr={IP}").splitlines()
+    need("trustedusercakeys none" in effective and "denyusers " + USER in effective,
+         "dedicated SSH still trusts a CA or allows login")
+    need(not sudo_rules(), "account still has effective sudo rules")
+    for runas, command in (("nobody", ["/usr/bin/dpkg-query", "-W", "-f=${db:Status-Status}", "postgresql-16"]),
+                           ("postgres", ["/usr/lib/postgresql/16/bin/pg_isready", "-q", "-h", "/var/run/postgresql", "-p", "5432"])):
+        result = subprocess.run(["sudo", "-n", "-l", "-U", USER, "-u", runas, *command],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        need(result.returncode == 1, "sudo authorization still effective or indeterminate")
+
+
+def pause(ca, receipt=None):
+    # Establish unit ownership before stopping anything, including on activation failure.
+    trusted(CFG, True)
+    trusted(UNIT)
+    trusted(CFG / "managed")
+    trusted(CFG / "ca.pub")
+    need((CFG / "managed").read_text() == str(pwd.getpwnam(USER).pw_uid) + "\n"
+         and (CFG / "ca.pub").read_text() == ca + "\n" and UNIT.read_text() == content(ca)[UNIT]
+         and call("systemctl", "show", "-p", "FragmentPath", "--value", UNIT.name) == str(UNIT)
+         and not call("systemctl", "show", "-p", "DropInPaths", "--value", UNIT.name), "foreign installation")
+    group = call("systemctl", "show", "-p", "ControlGroup", "--value", UNIT.name)
+    try:
+        call("systemctl", "disable", "--now", UNIT.name)
+    finally:
+        # Still remove the verified grants if systemd reported a stop/disable error.
+        marker = CFG / "paused"
+        recovering = os.path.lexists(marker)
+        # Do not require the active health checks (e.g. host-key tooling or sudo
+        # listing) to succeed again to withdraw grants after a late failure.
+        shell = pwd.getpwnam(USER)
+        need(shell.pw_dir == str(HOME) and shell.pw_shell in {str(SERVER), "/usr/sbin/nologin"},
+             "foreign account")
+        settings = CFG / "sshd.conf"
+        trusted(settings)
+        need(settings.read_text() in {content(ca)[settings], revoked_config(ca)}, "foreign sshd settings")
+        if os.path.lexists(SUDO):
+            trusted(SUDO)
+            need(SUDO.read_text() == content(ca)[SUDO], "foreign sudoers")
+        if receipt is None:
+            receipt = pause_receipt(ca)
+        if recovering:
+            trusted(marker)
+            need(marker.read_text() == receipt, "pause receipt mismatch")
+        else:
+            publish(marker, receipt, 0o600)
+        SUDO.unlink(missing_ok=True)
+        publish(CFG / "sshd.conf", revoked_config(ca), 0o644, replace=True)
+        if pwd.getpwnam(USER).pw_shell != "/usr/sbin/nologin":
+            call("usermod", "-s", "/usr/sbin/nologin", USER)
+    if group:
+        events = Path("/sys/fs/cgroup") / group.lstrip("/") / "cgroup.events"
+        need(not events.parent.exists() or "populated 0" in events.read_text().splitlines(), "unit still has children")
+    check_revoked(ca)
+
+
+def main(args, arming=None):
     need(os.getuid() == 0 and len(args) == 3 and args[0] in {"apply", "check", "pause", "resume"},
          "usage: host.py apply|check|pause|resume CA.pub SHA256:fingerprint")
     for path in (SRC, *SRC.parents, SRC / "nika"):
@@ -214,6 +323,10 @@ def main(args):
     for path in (Path(__file__), SRC / "sshd.conf", SRC / "server", SRC / "sudoers",
                  SRC / "nika/homelab-status.service"):
         trusted(path)
+    for path in (CFG, SUDO.parent, UNIT.parent, SERVER.parent):
+        for directory in (path, *path.parents):
+            if os.path.lexists(directory):
+                trusted(directory, True)
     mode, public, fingerprint = args
     parts = Path(public).read_text().split()
     need(len(parts) >= 2 and parts[0] == "ssh-ed25519", "invalid CA")
@@ -222,34 +335,68 @@ def main(args):
     ca = " ".join(parts[:2])
     with open("/run/homelab-status-bootstrap.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        marker = CFG / "paused"
         if mode == "pause":
-            trusted(UNIT)
-            need(UNIT.read_text() == content(ca)[UNIT] and (CFG / "ca.pub").read_text() == ca + "\n",
-                 "foreign unit or CA")
-            call("systemctl", "disable", "--now", UNIT.name)
-            need(not listeners(), "port still listening")
+            pause(ca)
             return
         site()
         if mode == "apply" and not os.path.lexists(CFG):
             create(ca)
-        verify(ca)
-        if mode in {"apply", "resume"}:
-            try:
+        if mode == "resume":
+            trusted(marker)
+            need(marker.read_text() == pause_receipt(ca), "pause receipt mismatch")
+            check_revoked(ca)
+        else:
+            need(not os.path.lexists(marker), "paused installation requires explicit resume")
+            verify(ca)
+        receipt = pause_receipt(ca)
+        try:
+            if arming and mode in {"apply", "resume"}:
+                arming()
+            if mode == "resume":
+                publish(CFG / "sshd.conf", content(ca)[CFG / "sshd.conf"], 0o644, replace=True)
+                call("usermod", "-s", str(SERVER), USER)
+                publish(SUDO, content(ca)[SUDO], 0o440)
+                verify(ca)
+            if mode in {"apply", "resume"}:
                 call("systemctl", "enable", "--now", UNIT.name)
                 call("systemctl", "is-active", "--quiet", UNIT.name)
                 for _ in range(50):
                     if listeners() == [IP + ":2222"]:
                         break
                     time.sleep(.1)
-                need(listeners() == [IP + ":2222"], "unexpected listener")
-            except Exception:
-                call("systemctl", "disable", "--now", UNIT.name)
-                raise
-        need(listeners() == [IP + ":2222"], "listener absent or unexpected")
-        pid = call("systemctl", "show", "-p", "MainPID", "--value", UNIT.name)
-        need(pid.isdigit() and int(pid) > 1 and f"pid={pid}," in
-             call("ss", "-H", "-ltnp", "sport = :2222"), "unexpected listener owner")
-        print(call("ssh-keygen", "-lf", str(CFG / "known_hosts")))
+            need(listeners() == [IP + ":2222"], "unexpected listener")
+            pid = call("systemctl", "show", "-p", "MainPID", "--value", UNIT.name)
+            need(pid.isdigit() and int(pid) > 1 and f"pid={pid}," in
+                 call("ss", "-H", "-ltnp", "sport = :2222"), "unexpected listener owner")
+            print(call("ssh-keygen", "-lf", str(CFG / "known_hosts")), flush=True)
+            if mode == "resume":
+                marker.unlink()
+        except BaseException:
+            if mode in {"apply", "resume"}:
+                pause(ca, receipt)
+            raise
+
+
+def session(args):
+    active = False
+
+    def arm():
+        nonlocal active
+        active = True
+
+    try:
+        for step in ("apply", "pause", "resume"):
+            if step != "apply":
+                need(sys.stdin.readline() == step + "\n", "session interrupted")
+            main([step, *args], arming=arm)
+            active = step != "pause"
+            print("completed " + step, flush=True)
+        need(sys.stdin.readline() == "finish\n", "recovery check missing")
+        active = False
+    finally:
+        if active:
+            main(["pause", *args])
 
 
 if __name__ == "__main__":
@@ -259,19 +406,7 @@ if __name__ == "__main__":
     try:
         args = sys.argv[1:]
         if args[:1] == ["session"]:
-            active = False
-            try:
-                for step in ("apply", "pause", "resume"):
-                    if step != "apply":
-                        need(sys.stdin.readline() == step + "\n", "session interrupted")
-                    main([step, *args[1:]])
-                    active = step != "pause"
-                    print("completed " + step, flush=True)
-                need(sys.stdin.readline() == "finish\n", "recovery check missing")
-                active = False
-            finally:
-                if active:
-                    main(["pause", *args[1:]])
+            session(args[1:])
         else:
             main(args)
     except (ValueError, OSError, KeyError, subprocess.SubprocessError) as error:

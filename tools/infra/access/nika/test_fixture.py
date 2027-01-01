@@ -1,5 +1,8 @@
 """Real Vault/sshd/sudo/PG with loopback and a foreground sshd in place of systemd."""
 import json
+from contextlib import suppress
+from unittest.mock import patch
+import uuid
 import os
 from pathlib import Path
 import secrets
@@ -25,6 +28,7 @@ def control():
     # Only the process manager and network identity differ from the production host.
     real_call = host.call
     proc = None
+    fail = None
 
     def listening():
         try:
@@ -34,23 +38,41 @@ def control():
             return []
 
     def call(*args):
-        nonlocal proc
+        nonlocal proc, fail
+        if args[:2] == ("ssh-keygen", "-lf") and fail == "fingerprint":
+            fail = None
+            raise ValueError("injected fingerprint failure")
         if args[0] == "ss":
             return f"pid={proc.pid}," if proc and listening() else ""
         if args[0] != "systemctl":
             return real_call(*args)
         if args[1] == "enable":
+            if proc:
+                return ""
             proc = subprocess.Popen(["/usr/sbin/sshd", "-D", "-e", "-f", str(host.CFG / "sshd.conf")],
                                     stderr=subprocess.DEVNULL, start_new_session=True)
             return ""
         if args[1] == "disable":
-            os.killpg(proc.pid, signal.SIGTERM)
-            proc.wait()
+            if proc:
+                # sshd sessions may create new process groups; emulate systemd's
+                # dedicated control-group stop in the container process adapter.
+                def descendants(pid):
+                    children = Path(f"/proc/{pid}/task/{pid}/children")
+                    for child in children.read_text().split() if children.exists() else ():
+                        yield from descendants(int(child))
+                        yield int(child)
+                for child in list(descendants(proc.pid)):
+                    with suppress(ProcessLookupError):
+                        os.kill(child, signal.SIGTERM)
+                os.killpg(proc.pid, signal.SIGTERM)
+                proc.wait()
             proc = None
             return ""
         if args[1] == "show":
             return {"LoadState": "not-found", "FragmentPath": str(host.UNIT),
-                    "MainPID": str(proc.pid) if proc else "0", "DropInPaths": ""}[args[3]]
+                    "MainPID": ("1" if fail == "pid" else str(proc.pid)) if proc else "0",
+                    "ControlGroup": "", "UnitFileState": "enabled" if proc else "disabled",
+                    "ActiveState": "active" if proc else "inactive", "DropInPaths": ""}[args[3]]
         assert args[1] in {"is-active", "daemon-reload"}
         return ""
 
@@ -77,6 +99,47 @@ def control():
                     pass
                 else:
                     raise AssertionError("resource collision accepted")
+            if step == "apply":
+                pin = host.host_public()
+                # main() owns rollback even before the session supervisor records active.
+                fail = "pid"
+                try:
+                    host.session([str(ca), fp])
+                except ValueError as error:
+                    assert str(error) == "unexpected listener owner"
+                else:
+                    raise AssertionError("post-start failure accepted")
+                fail = None
+                host.check_revoked(ca.read_text().strip())
+                fail = "fingerprint"
+                try:
+                    host.main(["resume", str(ca), fp])
+                except ValueError as error:
+                    assert str(error) == "injected fingerprint failure"
+                else:
+                    raise AssertionError("late resume failure accepted")
+                host.check_revoked(ca.read_text().strip())
+                host.main(["resume", str(ca), fp])
+            if step == "pause":
+                retained = {p.name: p.read_bytes() for p in host.STATE.iterdir()}
+                assert len(retained) == 2
+                # A foreign sudo file must survive a refused resume.
+                host.SUDO.write_text("# foreign resource\n")
+                try:
+                    host.main(["resume", str(ca), fp])
+                except ValueError:
+                    assert not listening() and host.SUDO.read_text() == "# foreign resource\n"
+                else:
+                    raise AssertionError("foreign sudoers accepted")
+                host.SUDO.unlink()
+            if step == "resume":
+                assert host.host_public() == pin
+                assert retained == {p.name: p.read_bytes() for p in host.STATE.iterdir()}
+            for user, cmd in (("nobody", ["dpkg-query", "-W", "-f=${db:Status-Status}", "postgresql-16"]),
+                              ("postgres", ["/usr/lib/postgresql/16/bin/pg_isready", "-q", "-h", "/var/run/postgresql", "-p", "5432"])):
+                r = subprocess.run(["runuser", "-u", host.USER, "--", "sudo", "-n", "-u", user, *cmd],
+                                   capture_output=True)
+                assert r.returncode == (1 if step == "pause" else 0)
             print("completed " + step, flush=True)
         sys.stdin.read()
     finally:
@@ -113,7 +176,47 @@ def tests():
     with subprocess.Popen([sys.executable, "-B", __file__, "control"], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True) as ctl:
         try:
-            commission.drill(OWNER, ctl, host.IP, lambda _: True)
+            session = None
+            key = commission.run.ephemeral_key()
+            pinned = None
+            probe = commission.paused_probe
+
+            def confirm(request):
+                nonlocal session, pinned
+                if session is None:
+                    identifier = str(uuid.uuid4())
+                    wrap = commission.approve.sign(BASE, OWNER.issue(), "ssh-ed25519 " + key.get_base64(),
+                                                   f"{identifier}:package:{int(time.time()) + 60}")
+                    cert = commission.run.post(BASE, "sys/wrapping/unwrap", {}, wrap)["data"]["signed_key"]
+                    commission.run.attach(cert, key, identifier, "package")
+                    pinned = commission.run.paramiko.HostKeys(str(host.CFG / "known_hosts"))[
+                        f"[{host.IP}]:2222"]["ssh-ed25519"]
+                    session = commission.run.connect(host.IP, pinned, key)
+                return True
+
+            def revoked(owner, signer, address):
+                probe(owner, signer, address)
+                assert not session.is_active()
+                # Even if an operator starts sshd with the paused configuration,
+                # the same previously accepted certificate must be refused.
+                daemon = subprocess.Popen(["/usr/sbin/sshd", "-D", "-p", "2223", "-f", str(host.CFG / "sshd.conf")])
+                try:
+                    for _ in range(40):
+                        try:
+                            with commission.run.connect(host.IP, pinned, key, port=2223):
+                                raise AssertionError("revoked certificate accepted")
+                        except ConnectionRefusedError:
+                            time.sleep(.05)
+                        except commission.run.paramiko.AuthenticationException:
+                            break
+                    else:
+                        raise AssertionError("paused-config test listener unavailable")
+                finally:
+                    daemon.terminate()
+                    daemon.wait()
+
+            with patch.object(commission, "paused_probe", revoked):
+                commission.drill(OWNER, ctl, host.IP, confirm)
         finally:
             ctl.stdin.close()
         assert ctl.wait() == 0
