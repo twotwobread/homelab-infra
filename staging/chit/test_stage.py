@@ -58,8 +58,12 @@ class Stage(unittest.TestCase):
         self.assertIs(spec.pop("shareProcessNamespace"), True)
         obi = next(c for c in spec["containers"] if c["name"] == "obi")
         spec["containers"].remove(obi)
-        self.assertEqual(spec.pop("volumes"), [
-            {"name": "obi-config", "configMap": {"name": "chit-obi-config"}}])
+        # Compare the rest of the pod, including its original database CA volume.
+        volume = {"name": "obi-config", "configMap": {"name": "chit-obi-config"}}
+        self.assertEqual(spec["volumes"].count(volume), 1)
+        spec["volumes"].remove(volume)
+        if not spec["volumes"]:
+            del spec["volumes"]
         self.assertEqual(candidate, original)
         self.assertRegex(obi["image"], r":v1\.0\.1@sha256:[0-9a-f]{64}$")
         self.assertEqual(obi["args"], ["--config=/config/obi.yaml"])
