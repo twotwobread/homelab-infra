@@ -418,7 +418,7 @@ extraManifests:
               "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
               "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0}, "overrides": []},
               "targets": [
-                {"refId": "A", "expr": "max by(persistentvolumeclaim) (kubelet_volume_stats_used_bytes{job=\"kubelet\",namespace=\"monitoring\",persistentvolumeclaim=~\"prometheus-.+|data-tempo-0\"} / kubelet_volume_stats_capacity_bytes)", "legendFormat": "{{`{{persistentvolumeclaim}}`}}"}
+                {"refId": "A", "expr": "max by(persistentvolumeclaim) (kubelet_volume_stats_used_bytes{job=\"kubelet\",namespace=\"monitoring\",persistentvolumeclaim=~\"prometheus-.+|data-tempo-0|data-loki-0\"} / kubelet_volume_stats_capacity_bytes)", "legendFormat": "{{`{{persistentvolumeclaim}}`}}"}
               ]
             },
             {

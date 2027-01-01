@@ -32,6 +32,13 @@ for obj in yaml.safe_load_all(output):
         found.add(uid)
         assert obj["metadata"]["namespace"] == "monitoring"
         assert obj["metadata"]["labels"]["grafana_dashboard"] == "1"
+        if uid == "homelab-observability":
+            storage, = (panel for panel in board["panels"] if panel["title"] == "Storage PVC utilization")
+            target, = storage["targets"]
+            selector, = re.findall(r'persistentvolumeclaim=~"([^"]+)"', target["expr"])
+            for claim in ("prometheus-obs-monitor-db-0", "data-tempo-0", "data-loki-0"):
+                assert re.fullmatch(selector, claim), f"Storage PVC utilization omits {claim}"
+            assert not re.fullmatch(selector, "unrelated-0"), selector
         if uid in expected:
             panels = board["panels"]
             assert panels and len({p["id"] for p in panels}) == len(panels)
