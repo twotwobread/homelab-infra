@@ -2,44 +2,17 @@
 
 Ubuntu 24.04와 PostgreSQL 16 패키지 기준의 **신규 전용 클러스터** 절차다. 실제 호스트 버전과 디스크 여유를 확인하고 운영 변경 승인을 받은 뒤 진행한다. 아래 명령은 MiniPC에서 단계별로 실행한다. 공유 디스크의 장애나 전원 중단은 K3s와 DB 모두에 영향을 준다.
 
-## 설치 전 확인
+## 승인된 설치 범위
 
-MiniPC에서 운영자 계정으로 다음을 확인한다. 기존 PostgreSQL 클러스터, 5432 리스너, 기존 데이터 경로 또는 패키지 교체가 발견되면 작업을 중단한다. 다른 서비스의 포트를 변경하거나 기존 데이터 디렉터리를 재사용하지 않는다.
-
-```sh
-hostname
-cat /etc/os-release
-df -h /var
-free -h
-sudo ss -lntp 'sport = :5432'
-command -v pg_lsclusters && pg_lsclusters
-sudo ls -ld /etc/postgresql/16/chit /var/lib/postgresql/16/chit
-apt-cache policy postgresql-16 postgresql-common
-sudo apt-get -s install postgresql-common postgresql-16
-```
-
-`ls`는 두 경로 모두 존재하지 않아야 한다. 설치 시 자동으로 16/main이 생성되지 않도록 postgresql-common부터 설치한다. `sudoedit /etc/postgresql-common/createcluster.conf`로 기존 설정을 보관한 뒤 `create_main_cluster = false`를 설정하고 포함 파일이 재정의하지 않는지 확인한다. 이 설정은 패키지 설치 후 원래대로 복원한다.
+운영자가 MiniPC nika에서 다른 관리자·자동 패키지 작업이 없는 점검 시간을 확보한다. 기존 비표준 경로의 데이터, 중지된 컨테이너·별도 볼륨도 운영 인벤토리에서 확인한다. 스크립트는 호스트 이름, OS, 표준 경로, 프로세스, 5432 소켓 및 APT 계획을 검사한다. 운영자가 검증된 커밋의 [install.sh](install.sh)를 검토하고 다른 사용자가 수정할 수 없는 경로에 둔 후 해당 디렉터리에서 직접 실행한다.
 
 ```sh
-sudo apt-get install postgresql-common
-sudoedit /etc/postgresql-common/createcluster.conf
-sudo apt-get install postgresql-16
-pg_lsclusters
+sudo /usr/bin/env -i ./install.sh
 ```
 
-결과에 클러스터가 없고 포트와 데이터 경로가 여전히 비어 있을 때만 다음을 실행한다. 초기 기동은 수동으로 제한한다. [pg_createcluster 옵션](https://manpages.ubuntu.com/manpages/noble/en/man1/pg_createcluster.1.html)에 따라 소켓과 TCP 인증을 모두 명시한다.
+빈 환경과 인자 없는 실행만 수용한다. Ubuntu 24.04에서 실측한 신규 8개 패키지와 PG 16.16-0ubuntu0.24.04.1을 기준으로 한다. 설치 영수증은 `/var/lib/chit-pg16-install`에 남는다. 성공 시 빈 16/chit만 manual로 시작하고 127.0.0.1:5432를 확인한다. 실패 시 패키지와 데이터를 보존하고 재시도를 중단한다. 강제 종료·전원 장애 시 관리자가 영수증의 original.conf와 /etc/postgresql-common/createcluster.conf를 대조해 원래 설정을 복구한다.
 
-```sh
-sudo pg_createcluster --port=5432 --start-conf=manual 16 chit -- --auth-local=peer --auth-host=scram-sha-256 --data-checksums --encoding=UTF8
-sudo pg_conftool 16 chit set listen_addresses 127.0.0.1
-sudo pg_conftool 16 chit set password_encryption scram-sha-256
-sudo pg_ctlcluster 16 chit start
-pg_lsclusters
-sudo ss -lntp 'sport = :5432'
-sudo -u postgres psql -X -h /var/run/postgresql -p 5432 -d postgres -c 'SHOW data_directory' -c 'SHOW listen_addresses' -c 'SHOW password_encryption'
-```
-
-확인값은 `16/chit`, `/var/lib/postgresql/16/chit`, `127.0.0.1`, `scram-sha-256`이다. 값이 다르면 초기화를 실행하지 않는다.
+아래 초기화·정책·백업·마이그레이션은 별도 승인 이후의 절차다.
 
 ## 초기화와 권한 확인
 
@@ -70,6 +43,9 @@ SELECT has_schema_privilege('chit_api', 'public', 'CREATE'),
 두 결과가 모두 false여야 한다. API에는 `chit_api` 자격 증명만 제공한다. 새 운영 테이블에는 기본 DML 권한이 부여되므로 관리용 테이블은 별도로 권한을 회수한다. 연결 테스트에서 API 계정의 앱 조회 성공과 DDL 거부를 확인한다.
 
 ## 운영 연결 전 조건
+
+- 운영자가 별도 신뢰 채널에서 CA 지문을 대조한 뒤 공개 CA PEM을 앱에 읽기 전용 파일로 마운트하고 `sslrootcert`로 경로를 지정한다. 서버 개인키는 DB 호스트에서 postgres 소유 0600으로 관리하고 CA 서명키는 발급 측에 보관한다. API에는 CA와 API 계정 자격만 공급한다.
+- 인수 기록에서 Chit bc83a8e의 SQL Up 48개와 논리 복원이 확인됐다. 실제 Goose 실행, Vault·R2 인증, 암호화 백업과 격리 물리 복원은 미검증이다.
 
 - `/etc/pgbackrest/pgbackrest.conf`의 stanza `chit`에서 실제 외부 백업과 격리된 복구를 확인한다. 데이터와 별도로 서버 설정과 복호화 키의 복구 절차도 준비한다.
 - 호스트에서 관찰한 **실제** K3s 출발지와 DB 전용 사설 주소를 확인한다. Pod가 노드 주소로 변환되는 경우 CIDR만으로 워크로드를 구분할 수 없다. Pod 송신 정책과 호스트 방화벽을 함께 제한한다.
