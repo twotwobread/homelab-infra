@@ -21,7 +21,7 @@ flowchart LR
 
 ## 실행 준비
 
-1. [단일 워커 시험의 사전 점검](../../../docs/plans/karpenter-single-cpu-local.md)과 [임시 이미지 빌드](../image/BUILDER.md)를 따른다. 유료 실행마다 계정, 서울 리전, 단가와 예산, 종료 시각, IAM 변경과 삭제 범위를 확인한다. 이미지가 available이고 암호화 스냅샷이 completed이며 빌더와 연결 자원이 회수된 뒤 진행한다.
+1. [단일 워커 시험의 사전 점검](../../../docs/plans/karpenter-single-cpu-local.md)과 [임시 이미지 빌드](../image/BUILDER.md)를 따른다. 유료 실행마다 계정, 서울 리전, 단가와 예산, 종료 시각, IAM 변경과 삭제 범위를 확인한다. 이미지가 available이고 암호화 스냅샷이 completed이며 빌더가 종료되고 연결된 자원이 없을 때 진행한다. 이미 분리되어 deleting인 디스크는 별도로 추적하고 AWS에서 사라질 때까지 정리 완료를 보류한다.
 2. homelab context의 karpenter 네임스페이스에서 컨트롤러 Ready, 기존 NodePool·EC2NodeClass·NodeClaim과 karpenter-poc 네임스페이스 부재, 두 홈 노드 Ready, Metrics API와 기기 삭제 경로를 확인한다. 기존 자원이 있으면 중단한다.
 3. 아래 명령은 이 디렉터리에서 실행한다. RUN은 UTC 시작 시각을 담은 새 cpu-YYYYMMDDTHHMMSSZ-8자리소문자hex 값이다. AMI, SUBNET, SG는 검토한 AWS ID, OUT은 저장소 밖 보호 디렉터리 아래의 새 절대 경로다. 렌더링만 하면 한도가 0인 CR 두 개와 네임스페이스, Service, Deployment, HPA가 생성된다.
 
@@ -59,6 +59,6 @@ HPA의 CPU 비율이 숫자로 표시돼도 모든 Pod가 측정됐다고 볼 �
 
 워커 지표가 누락되면 Metrics Server에서 해당 노드 InternalIP의 kubelet에 도달하는지 먼저 점검한다. API 프록시를 통한 조회와 직접 수집은 경로가 다르다. 양쪽 표본이 확인될 때까지 운영 자동 축소를 전제하지 않는다.
 
-[Mesh 유지 결정과 전환 기준](../../../docs/decisions/mesh-worker-metrics.md)에 따라 워커와 MiniPC가 각 한 개씩 Ready인 구간에서 `cpu_rounds`가 3 이상인지 확인한다. 같은 Ready Pod의 CPU 표본 시각이 모두 진행돼야 횟수가 증가한다. 같은 표본을 반복 조회해도 증가하지 않는다. 시각이 없거나 45초를 넘긴 표본, 현재보다 5초를 초과해 앞선 표본은 `ready_stale_cpu`와 `STALE_POD_CPU`로 구별한다.
+[Mesh 유지 결정과 전환 기준](../../../docs/decisions/mesh-worker-metrics.md)에 따라 워커와 MiniPC가 각 한 개씩 Ready인 구간에서 `cpu_rounds`가 3 이상인지 확인한다. 같은 Ready Pod의 CPU 표본 시각이 모두 진행돼야 횟수가 증가한다. 같은 표본을 반복 조회해도 증가하지 않는다. HPA 생성 직후에는 첫 CPU 표본과 원하는 복제본 1개를 확인한 뒤 관측기를 시작한다. 시각이 없거나 45초를 넘긴 표본, 현재보다 5초를 초과해 앞선 표본은 `ready_stale_cpu`와 `STALE_POD_CPU`로 구별한다.
 
 관측기는 조회 오류가 나면 기본 한 번만 재시도한다. `--retries 0`으로 재시도를 끌 수 있다. 연속 조회 실패 시 종료 코드 1, 추가 생성 경보는 즉시 2다. 별도 진행 스크립트와 독립 감시기의 기한은 그대로 유지한다.
