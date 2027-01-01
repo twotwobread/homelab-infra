@@ -1,0 +1,48 @@
+file_format: "1.0"
+resource:
+  attributes:
+    - name: service.name
+      value: chit-api
+    - name: service.namespace
+      value: chit-prod
+tracer_provider:
+  sampler:
+    trace_id_ratio_based:
+      ratio: 0.05
+  processors:
+    - batch:
+        exporter:
+          otlp_grpc:
+            endpoint: http://otel-collector.monitoring.svc:4317
+            tls:
+              insecure: true
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      policy:
+        default_action: exclude
+      rules:
+        - action: include
+          match:
+            process:
+              open_ports: "8080"
+              language_glob: [go]
+      instrumentation:
+        http:
+          track_request_headers: false
+          routes:
+            incoming:
+              unmatched: wildcard
+              ignored_patterns: [/ready, /health]
+        sql:
+          enabled:
+            traces: true
+    enrich:
+      enrichers:
+        kubernetes:
+          mode: disabled
+      attributes:
+        select:
+          traces:
+            exclude: [url.query, user_agent.original, db.query.summary, db.query.text, db.response.error, exception.message, http.request.header.*, http.response.header.*]

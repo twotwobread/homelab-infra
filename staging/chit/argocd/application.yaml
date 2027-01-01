@@ -1,0 +1,14 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: chit
+  namespace: argocd
+spec:
+  project: chit
+  source:
+    repoURL: https://github.com/twotwobread/homelab-apps.git
+    targetRevision: main
+    path: apps/chit/production
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: chit-prod
