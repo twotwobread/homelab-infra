@@ -1,0 +1,1 @@
+{"key_type":"ca","allow_user_certificates":true,"allowed_users":"homelab-install","allow_user_key_ids":true,"ttl":"60s","max_ttl":"60s","allowed_extensions":"","allowed_critical_options":"","default_extensions":{}}

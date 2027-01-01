@@ -1,0 +1,2 @@
+Defaults:homelab-install env_reset, !setenv
+homelab-install ALL=(root) NOPASSWD: /usr/local/libexec/homelab-install-pg16 ""
