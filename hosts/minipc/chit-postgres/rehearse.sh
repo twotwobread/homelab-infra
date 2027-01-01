@@ -22,6 +22,6 @@ chmod -R a+rX "$tmp/apps/api/migrations"
 container=$(docker_local run --pull=never --network none --tmpfs /work:mode=1777 \
     --tmpfs /var/lib/postgresql/data --detach --entrypoint sleep "chit-pg16-drill:$mode" infinity)
 tar -C "$tmp/apps/api" -cf - migrations | docker_local exec -i "$container" tar -xC /work -f -
-tar -C "$here" -cf - drill/run.sh bootstrap.sql restrict-goose.sql tls.conf.example \
+tar -C "$here" --mode=0644 -cf - drill/run.sh bootstrap.sql restrict-goose.sql tls.conf.example \
     pg_hba.conf.example pgbackrest.conf.example | docker_local exec -i "$container" tar -xC /work -f -
 docker_local exec -u postgres "$container" bash /work/drill/run.sh "$mode"
