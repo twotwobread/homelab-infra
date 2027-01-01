@@ -24,3 +24,7 @@ AI Homelab의 온프레미스 K3s 클러스터와 AWS 연동을 관리하는 저
 [단일 CPU 워커 시험](docs/plans/karpenter-single-cpu-local.md)은 가입·회수 도구와 제한된 시험용 IAM 정책을 포함합니다. 기본 구성은 EC2 생성을 차단합니다. [실환경 검증 기록](docs/validation/karpenter-cpu-worker.md)에서 Pod 수요에 따른 생성과 가입, 양방향 통신 및 회수 결과를 확인할 수 있습니다.
 
 [CPU 자동 증설 실험 절차](kubernetes/karpenter/autoscale/README.md)와 [실험 결과](docs/validation/karpenter-cpu-autoscale.md)에서 부하에 따른 HPA 1→2→1 조절과 EC2 가입·자발적 회수 결과를 확인할 수 있습니다. [Mesh 네트워크 결정](docs/decisions/mesh-worker-metrics.md)에 따라 MiniPC에서 워커의 kubelet 지표를 수집합니다. 서비스 풀은 비활성 설계로 유지합니다.
+
+## Chit 운영 DB 준비
+
+[MiniPC 호스트 PostgreSQL 16](hosts/minipc/chit-postgres/HOST.md)과 [R2 백업 및 복원](hosts/minipc/chit-postgres/R2.md)은 첫 배포 전 준비 절차다. 실서버 적용과 복원 검증은 별도로 기록한다.
