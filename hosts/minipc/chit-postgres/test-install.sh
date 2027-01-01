@@ -20,9 +20,9 @@ eval "$(sed -n '/^plan() {/,/^}/p' install.sh)"
 die() { exit 1; }
 simulate() { printf '%s\n' "$fixture"; }
 apt=(simulate)
-fixture=$'Inst a (1 Ubuntu [amd64])\n0 upgraded, 1 newly installed, 0 to remove and 0 not upgraded.'
-plan a=1
-for fixture in "${fixture/Inst a/Inst b}" "${fixture/0 upgraded/1 upgraded}" "$fixture"$'\nRemv x'; do
-    if (plan a=1); then exit 1; fi
+fixture=$'Inst libjson-perl (4.10000-1 Ubuntu:24.04/noble [all])\nInst postgresql-16 (16.16-0ubuntu0.24.04.1 Ubuntu:24.04/noble-updates [amd64])\n0 upgraded, 2 newly installed, 0 to remove and 0 not upgraded.'
+plan libjson-perl postgresql-16=16.16-0ubuntu0.24.04.1
+for fixture in "${fixture/Inst libjson-perl/Inst unexpected}" "${fixture/Inst postgresql-16/Inst postgresql-16 [16.15]}" "${fixture/0 upgraded/1 upgraded}" "$fixture"$'\nRemv x'; do
+    if (plan libjson-perl postgresql-16); then exit 1; fi
 done
 echo 'refusal and APT plan checks passed'

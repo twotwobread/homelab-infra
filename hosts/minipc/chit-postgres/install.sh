@@ -3,7 +3,9 @@ set -euo pipefail
 
 die() { echo "Refused: $*" >&2; exit 1; }
 (( $# == 0 )) || die 'arguments'
-if IFS= read -r -d '' entry < "/proc/$$/environ"; then die 'use sudo env -i'; fi
+exec 3< "/proc/$$/environ"
+if IFS= read -r -d '' entry <&3; then die 'use sudo env -i'; fi
+exec 3<&-
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
 cd /
@@ -44,6 +46,7 @@ fresh() {
 plan() {
     local output expected actual
     output=$("${apt[@]}" -s install "$@")
+    if grep -Eq '^Inst [^ ]+ \[' <<< "$output"; then die 'existing package replacement'; fi
     expected=$(printf '%s\n' "${@%%=*}" | sort)
     actual=$(awk '$1=="Inst" {print $2}' <<< "$output" | sort)
     [[ $expected == "$actual" && $output != *'Remv '* ]] || die 'APT plan'
@@ -51,6 +54,7 @@ plan() {
 }
 absent "$state"
 absent /etc/postgresql-common
+if getent passwd postgres >/dev/null || getent group postgres >/dev/null; then die 'existing postgres identity'; fi
 audit=$(dpkg --audit)
 [[ -z $audit ]] || die 'dpkg pending'
 packages=$(dpkg-query -W -f='${binary:Package}\n')
