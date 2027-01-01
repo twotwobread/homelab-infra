@@ -34,4 +34,5 @@ sh -n "$ROOT/bootstrap/homelab-worker-bootstrap"
 for suite in bootstrap guard image trial autoscale; do
   python3 -B -m unittest discover -s "$ROOT/$suite"
 done
+python3 -B "$ROOT/../../network/tailscale/test_policy.py"
 echo 'PASS: shell syntax and offline worker tests. No AMI or live worker tested.'

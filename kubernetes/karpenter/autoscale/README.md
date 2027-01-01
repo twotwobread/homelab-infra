@@ -55,6 +55,10 @@ RUN_ID="$RUN" k6 run --no-usage-report --quiet k6.js
 
 ## 일부 Pod의 지표만 들어올 때
 
-HPA의 CPU 비율이 숫자로 표시돼도 모든 Pod가 측정됐다고 볼 수 없다. 관측기는 Ready Pod 이름을 같은 네임스페이스의 PodMetrics와 대조한다. `ready_missing_cpu`가 양수면 `MISSING_POD_CPU`, 지표 조회 자체가 실패하면 null과 `POD_METRICS_UNAVAILABLE`을 기록한다. 생성 직후 표본 지연과 계속되는 누락을 구분한다. 수집 시각의 신선도는 별도로 확인한다. 관측기는 HPA와 Deployment가 모두 있어야 하므로 정리 전에 종료한다.
+HPA의 CPU 비율이 숫자로 표시돼도 모든 Pod가 측정됐다고 볼 수 없다. 관측기는 Ready Pod 이름을 같은 네임스페이스의 PodMetrics와 대조한다. `ready_missing_cpu`가 양수면 `MISSING_POD_CPU`, 지표 조회 자체가 실패하면 null과 `POD_METRICS_UNAVAILABLE`을 기록한다. 생성 직후 표본 지연과 계속되는 누락을 구분한다. 관측기는 HPA와 Deployment가 모두 있어야 하므로 정리 전에 종료한다.
 
 워커 지표가 누락되면 Metrics Server에서 해당 노드 InternalIP의 kubelet에 도달하는지 먼저 점검한다. API 프록시를 통한 조회와 직접 수집은 경로가 다르다. 양쪽 표본이 확인될 때까지 운영 자동 축소를 전제하지 않는다.
+
+[Mesh 유지 결정과 전환 기준](../../../docs/decisions/mesh-worker-metrics.md)에 따라 워커와 MiniPC가 각 한 개씩 Ready인 구간에서 `cpu_rounds`가 3 이상인지 확인한다. 같은 Ready Pod의 CPU 표본 시각이 모두 진행돼야 횟수가 증가한다. 같은 표본을 반복 조회해도 증가하지 않는다. 시각이 없거나 45초를 넘긴 표본, 현재보다 5초를 초과해 앞선 표본은 `ready_stale_cpu`와 `STALE_POD_CPU`로 구별한다.
+
+관측기는 조회 오류가 나면 기본 한 번만 재시도한다. `--retries 0`으로 재시도를 끌 수 있다. 연속 조회 실패 시 종료 코드 1, 추가 생성 경보는 즉시 2다. 별도 진행 스크립트와 독립 감시기의 기한은 그대로 유지한다.

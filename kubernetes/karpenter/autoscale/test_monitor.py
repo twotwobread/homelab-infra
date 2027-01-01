@@ -49,11 +49,10 @@ class MonitorTests(unittest.TestCase):
     def test_ready_pod_metrics(self):
         self.items[0]["status"] = {"currentMetrics": [
             {"resource": {"name": "cpu", "current": {"averageUtilization": 103}}}]}
-        for name in ("private-home", "private-cloud", "private-pending"):
+        for name in ("private-home", "private-cloud"):
             pod = item("Pod")
             pod["metadata"]["name"] = name
-            if name != "private-pending":
-                pod["status"] = {"conditions": [{"type": "Ready", "status": "True"}]}
+            pod["status"] = {"conditions": [{"type": "Ready", "status": "True"}]}
             self.items.append(pod)
         data = json.dumps({"items": self.items})
         def metric(name, usage):
@@ -72,17 +71,67 @@ class MonitorTests(unittest.TestCase):
             self.assertNotIn("private-", str(row))
             self.assertIn("pods.metrics.k8s.io", get.call_args.args[0])
 
-    def test_metrics_failure_preserves_stop(self):
-        self.items.extend([item("NodeClaim"), item("NodeClaim")])
+    def test_no_retry_unavailable(self):
         for failure in (subprocess.TimeoutExpired("private-name", 1),
                         subprocess.CalledProcessError(1, "private-name"), "invalid", "{}"):
             output = StringIO()
             with patch("monitor.subprocess.check_output",
                        side_effect=[json.dumps({"items": self.items}), failure]), \
-                    patch("sys.argv", ["monitor.py", RUN]), redirect_stdout(output):
-                self.assertEqual(main(), 2)
+                    patch("sys.argv", ["monitor.py", RUN, "--retries", "0"]), redirect_stdout(output):
+                self.assertEqual(main(), 1)
             row = json.loads(output.getvalue())
             self.assertIsNone(row["ready_missing_cpu"])
             self.assertIn("POD_METRICS_UNAVAILABLE", row["warnings"])
-            self.assertIn("EXTRA_CLAIM", row["warnings"])
+            self.assertEqual(row["retries"], 0)
             self.assertNotIn("private-name", output.getvalue())
+
+    def test_fresh_repeated_stale_and_recovery(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        for name in ("private-home", "private-cloud"):
+            pod = item("Pod")
+            pod["metadata"]["name"] = name
+            pod["status"] = {"conditions": [{"type": "Ready", "status": "True"}]}
+            self.items.append(pod)
+        data = []
+        for ages in [(30, 30), (15, 30), (15, 15), (15, 70), (0, 0), (0, None)]:
+            metrics = [{"metadata": {"name": pod["metadata"]["name"]},
+                        "timestamp": (now-timedelta(seconds=age)).isoformat() if age is not None else None,
+                        "containers": [{"usage": {"cpu": "0"}}]}
+                       for pod, age in zip(self.items[2:], ages)]
+            data.extend([json.dumps({"items": self.items}), json.dumps({"items": metrics})])
+        output = StringIO()
+        with patch("monitor.subprocess.check_output", side_effect=data), patch("monitor.time.sleep"), \
+                patch("sys.argv", ["monitor.py", RUN, "--samples", "6"]), redirect_stdout(output):
+            self.assertEqual(main(), 0)
+        rows = list(map(json.loads, output.getvalue().splitlines()))
+        self.assertEqual([r["cpu_rounds"] for r in rows], [1, 1, 2, 0, 1, 0])
+        self.assertEqual(rows[3]["ready_stale_cpu"], 1)
+        self.assertIn("STALE_POD_CPU", rows[3]["warnings"])
+        self.assertNotIn("private-", output.getvalue())
+
+    def test_retry_budget(self):
+        fail = subprocess.TimeoutExpired("private-name", 1)
+        data = json.dumps({"items": self.items})
+        ok = json.dumps({"items": []})
+        for replies, expected in [([fail, data, ok], 0), ([fail, fail], 1),
+                                  ([data, fail, data, fail], 1), ([data, fail, data, ok], 0)]:
+            output = StringIO()
+            with patch("monitor.subprocess.check_output", side_effect=replies) as get, \
+                    patch("monitor.time.sleep"), patch("sys.argv", ["monitor.py", RUN]), \
+                    redirect_stdout(output):
+                self.assertEqual(main(), expected)
+            self.assertEqual(get.call_count, len(replies))
+            self.assertNotIn("private-name", output.getvalue())
+            self.assertEqual(json.loads(output.getvalue())["retries"], 1)
+
+    def test_extra_stops_before_metrics_query(self):
+        for warning, items in [
+                ("EXTRA_REPLICA", self.items + [item("Pod") for _ in range(3)]),
+                ("EXTRA_CLAIM", self.items + [item("NodeClaim") for _ in range(2)])]:
+            output = StringIO()
+            with patch("monitor.subprocess.check_output", return_value=json.dumps({"items": items})) as get, \
+                    patch("sys.argv", ["monitor.py", RUN]), redirect_stdout(output):
+                self.assertEqual(main(), 2)
+            self.assertEqual(get.call_count, 1)
+            self.assertIn(warning, json.loads(output.getvalue())["warnings"])

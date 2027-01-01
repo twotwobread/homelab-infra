@@ -61,13 +61,53 @@ def sample(items, run):
                 claims=len(claims), claims_ready=sum(map(ready, claims)), warnings=warnings)
 
 
-def observe(run):
+STOP = {"EXTRA_CLAIM", "EXTRA_REPLICA"}
+QUERY_ERRORS = (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError)
+MAX_AGE = 45  # Three 15-second collection periods.
+
+
+def timestamp(metric):
+    try:
+        ts = datetime.fromisoformat(metric["timestamp"].replace("Z", "+00:00"))
+        if ts.tzinfo is not None:
+            return ts
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return None
+
+
+class Rounds:
+    """Count distinct complete CPU collections for the same Ready pods."""
+    def __init__(self):
+        self.previous = {}
+        self.count = 0
+
+    def update(self, stamps):
+        if not stamps:
+            self.previous = {}
+            self.count = 0
+        elif (stamps.keys() != self.previous.keys() or
+              any(not 0 <= (t - self.previous[k]).total_seconds() <= MAX_AGE
+                  for k, t in stamps.items())):
+            self.previous = stamps
+            self.count = 1
+        elif all(t > self.previous[k] for k, t in stamps.items()):
+            self.previous = stamps
+            self.count += 1
+        return self.count
+
+
+def observe(run, rounds=None):
     cmd = ["kubectl", "--context", "homelab", "-n", "karpenter-poc", "--request-timeout=10s", "get"]
     data = subprocess.check_output(
         cmd + ["hpa,deploy,pods,nodeclaims", "-l", LABEL + "=" + run, "-o", "json"],
         timeout=45, stderr=subprocess.DEVNULL)
     items = json.loads(data)["items"]
     row = sample(items, run)
+    rounds = rounds or Rounds()
+    row.update(ready_missing_cpu=None, ready_stale_cpu=None, cpu_rounds=0)
+    if STOP.intersection(row["warnings"]):
+        return row
     # A healthy aggregate can mask a Ready replica without metrics. Join by name
     # in the same namespace; the metrics API need not propagate workload labels.
     try:
@@ -76,17 +116,25 @@ def observe(run):
         metrics = json.loads(result)["items"]
         if not isinstance(metrics, list):
             raise ValueError("invalid pod metrics")
-        measured = {m["metadata"]["name"] for m in metrics
+        measured = {m["metadata"]["name"]: timestamp(m) for m in metrics
                     if m["containers"] and all(c.get("usage", {}).get("cpu") not in (None, "")
                                                for c in m["containers"])}
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
-        row["ready_missing_cpu"] = None
+    except QUERY_ERRORS:
+        rounds.update({})
         row["warnings"].append("POD_METRICS_UNAVAILABLE")
-    else:
-        row["ready_missing_cpu"] = sum(p["metadata"]["name"] not in measured for p in items
-                                       if p["kind"] == "Pod" and ready(p))
-        if row["ready_missing_cpu"]:
-            row["warnings"].append("MISSING_POD_CPU")
+        return row
+    now = datetime.now(timezone.utc)
+    names = {p["metadata"]["name"] for p in items if p["kind"] == "Pod" and ready(p)}
+    stamps = {n: measured[n] for n in names if n in measured}
+    row["ready_missing_cpu"] = len(names) - len(stamps)
+    row["ready_stale_cpu"] = sum(ts is None or not -5 <= (now - ts).total_seconds() <= MAX_AGE
+                                 for ts in stamps.values())
+    if row["ready_missing_cpu"]:
+        row["warnings"].append("MISSING_POD_CPU")
+    if row["ready_stale_cpu"]:
+        row["warnings"].append("STALE_POD_CPU")
+    complete = not row["ready_missing_cpu"] and not row["ready_stale_cpu"]
+    row["cpu_rounds"] = rounds.update(stamps if complete else {})
     return row
 
 
@@ -96,20 +144,40 @@ def main():
     cli.add_argument("--samples", type=int, default=1)
     cli.add_argument("--interval", type=int, default=10)
     cli.add_argument("--seconds", nargs=3, type=float, metavar=("VM", "VOLUME", "SNAPSHOT"))
+    cli.add_argument("--retries", type=int, choices=(0, 1), default=1)
     args = cli.parse_args()
     if not 1 <= args.samples <= 360 or args.interval < 5:
         cli.error("use 1..360 samples, interval >= 5s")
     if args.seconds:
-        print(json.dumps({"partial_usd": round(estimate(*args.seconds), 6)}), flush=True)
+        try:
+            cost = estimate(*args.seconds)
+        except ValueError:
+            cli.error("use finite non-negative durations")
+        print(json.dumps({"partial_usd": round(cost, 6)}), flush=True)
     if not re.fullmatch(r"cpu-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}", args.run):
         cli.error("invalid run")
+    rounds = Rounds()
     for i in range(args.samples):
         if i:
             time.sleep(args.interval)
-        row = observe(args.run)
-        print(json.dumps(dict(time=datetime.now(timezone.utc).isoformat(), **row)), flush=True)
-        if set(row["warnings"]) & {"EXTRA_CLAIM", "EXTRA_REPLICA"}:
-            return 2
+        for attempt in range(args.retries + 1):
+            if attempt:
+                time.sleep(1)
+            try:
+                row = observe(args.run, rounds)
+            except QUERY_ERRORS:
+                rounds.update({})
+                row = {"warnings": ["OBSERVATION_UNAVAILABLE"], "cpu_rounds": 0}
+            if STOP.intersection(row["warnings"]):
+                code = 2
+                break
+            if not {"OBSERVATION_UNAVAILABLE", "POD_METRICS_UNAVAILABLE"}.intersection(row["warnings"]):
+                code = 0
+                break
+            code = 1
+        print(json.dumps(dict(time=datetime.now(timezone.utc).isoformat(), retries=attempt, **row)), flush=True)
+        if code:
+            return code
     return 0
 
 
