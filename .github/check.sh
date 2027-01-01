@@ -40,6 +40,10 @@ case "${1:-}" in
     python3 -m pip install --only-binary=:all: jmespath==1.0.1
     python3 -B kubernetes/observability/check-grafana-dex.py "$tools/monitoring.tgz"
     python3 -B -m unittest discover -s auth/dex -p test_relay.py
+    fetch https://github.com/prometheus/alertmanager/releases/download/v0.28.1/alertmanager-0.28.1.linux-amd64.tar.gz am.tgz \
+      5ac7ab5e4b8ee5ce4d8fb0988f9cb275efcc3f181b4b408179fafee121693311
+    tar -xzf "$tools/am.tgz" -C "$tools" --strip-components=1 alertmanager-0.28.1.linux-amd64/amtool
+    python3 -B kubernetes/observability/monitoring/check-slack.py "$tools/monitoring.tgz"
     ;;
   secrets)
     # Include intermediate commits even if the final diff removed the credential.
