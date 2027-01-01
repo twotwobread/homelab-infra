@@ -37,6 +37,9 @@ case "${1:-}" in
       cc531ea8291ceb5fe332d5fa4c9b56a214face960a82fb7f7abae42b5d52ccf9
     python3 -B kubernetes/observability/validate-local.py "$tools/monitoring.tgz"
     python3 -B kubernetes/observability/validate-dashboards.py "$tools/monitoring.tgz"
+    python3 -m pip install --only-binary=:all: jmespath==1.0.1
+    python3 -B kubernetes/observability/check-grafana-dex.py "$tools/monitoring.tgz"
+    python3 -B -m unittest discover -s auth/dex -p test_relay.py
     ;;
   secrets)
     # Include intermediate commits even if the final diff removed the credential.

@@ -14,6 +14,7 @@ spec:
         releaseName: obs-monitor
         valueFiles:
           - $values/kubernetes/observability/monitoring/values.yaml
+          - $values/kubernetes/observability/monitoring/grafana-dex.yaml
     - repoURL: https://github.com/twotwobread/homelab-infra.git
       targetRevision: develop
       ref: values

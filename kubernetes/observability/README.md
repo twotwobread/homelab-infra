@@ -44,3 +44,13 @@ OTLP 수신 주소는 monitoring 내부의 otel-collector 서비스다. gRPC 431
 동기화를 멈추고 실패한 앱의 상태와 이벤트를 보존한다. 이전 정상 Git 설정을 복원한 뒤 해당 앱만 수동 동기화한다. 최초 설치에서 입력 중단이 필요하면 Gateway와 Agent부터 중지한다. Prometheus Operator가 관리하는 복제본은 상위 리소스에서 조정한다. PVC, CRD, 네임스페이스와 관리자 Secret은 보존한다. local-path의 Delete 정책 때문에 PVC 삭제 시 데이터도 사라질 수 있다.
 
 대시보드 변경을 되돌릴 때는 monitoring과 otel-collector 설정을 같은 정상 리비전으로 복원한다. 자동 삭제가 꺼져 있으므로 신규 대시보드를 제거해야 하면 삭제 후보가 해당 대시보드 ConfigMap 4개인지 확인하고 승인된 범위만 정리한다.
+
+## Grafana Dex 로그인 활성화와 복구
+
+[monitoring Application](../argocd/applications/monitoring.yaml)은 기본 values 뒤에 [Dex 값 파일](monitoring/grafana-dex.yaml)을 읽는다. 기존 관리자 Secret `obs-grafana`도 계속 사용한다. 총괄 담당자는 수동 동기화 전에 다음 준비를 마친다.
+
+1. 기존 관리자 로그인을 확인한다. Dex 호스트의 로컬 설정과 env를 보호된 위치에 백업한다. [Grafana 클라이언트 항목](../../auth/dex/grafana-client.yaml.example)을 기존 `staticClients` 목록에 추가하고 전용 무작위 값을 mode 600인 `dex.env.local`의 `GRAFANA_OIDC_CLIENT_SECRET`에 넣는다. 승인된 재생성 후 kubectl과 Vault 로그인을 확인한다.
+2. 대상 context와 `monitoring` namespace를 확인한다. 보호된 비밀 관리 경로로 `obs-grafana-dex` Secret을 준비한다. `dex-dns-name`은 Pod의 hostAliases와 같은 `nika.tail132c0e.ts.net`을 담는다(스킴·포트·경로 제외). `client-secret`은 Dex와 같은 값, `approved-sub`는 기존 HTTPS issuer에서 인증된 승인 GitHub 계정의 정확한 Dex subject다. Dex가 인코딩한 단일 값만 사용하고 공백·인용부호·줄바꿈·Kubernetes의 `oidc:` 접두사를 배제한다. 원문과 토큰은 Git·로그·셸 인자에 넣지 않는다.
+3. MiniPC에 [Dex TCP relay](../../auth/dex/relay.md)를 준비한다. 브라우저와 Grafana Pod 양쪽에서 해당 호스트의 8443 포트로 Dex discovery에 접근할 수 있는지, TLS 인증서와 issuer가 일치하는지 확인한다.
+4. 저장소 루트에서 Helm, PyYAML, jmespath 환경으로 `python3 -B kubernetes/observability/check-grafana-dex.py /tmp/obs-chart.tgz`를 실행한다. 인자는 CI 체크섬과 일치하는 69.8.2 차트다. 기본·활성 프로필이 로컬에서 렌더되고 승인·타인·누락 subject 조건이 통과하면 PASS가 출력된다. 승인된 서버 dry-run과 수동 동기화 후 위 조회 절차로 3000 포트를 포워드한다. 브라우저에서 `http://localhost:3000`으로 열어 기존 관리자 로그인, Dex 승인 계정의 Viewer 로그인, 다른 Dex 계정의 거부를 각각 새 세션에서 확인한다.
+5. 복구 시 Application과 validate-local.py의 기대 목록을 기본 values 하나로 되돌리고 수동 동기화해 관리자 로그인을 확인한다. 이미 발급된 Grafana 세션을 즉시 회수해야 하면 별도로 종료한다. Dex에서 Grafana 항목과 전용 환경 변수만 제거해 재생성하고 kubectl·Vault를 재확인한다. Grafana가 기본 구성으로 준비된 뒤 전용 Secret을 회수하고 MiniPC relay를 중지한다.
