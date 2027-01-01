@@ -151,6 +151,43 @@ def pause_receipt(ca):
     return json.dumps([pwd.getpwnam(USER).pw_uid, ca, host_public()]) + "\n"
 
 
+def audit_snapshot():
+    """Pin regular inodes before reading from the service-owned directory as root."""
+    directory = os.open(STATE, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        before = os.fstat(directory)
+        uid = pwd.getpwnam(USER).pw_uid
+        need(before.st_uid == uid and stat.S_IMODE(before.st_mode) == 0o700, "unsafe audit directory")
+        entries = {}
+        for name in os.listdir(directory):
+            need(re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", name),
+                 "unexpected audit filename")
+            fd = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=directory)
+            try:
+                info = os.fstat(fd)
+                need(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600
+                     and info.st_uid == uid and info.st_nlink == 1 and info.st_size <= 256,
+                     "unsafe audit entry")
+                with open(f"/proc/self/fd/{fd}", "rb") as record:
+                    data = record.read(257)  # server writes at most two short audit lines
+                    need(len(data) <= 256, "oversized audit entry")
+                    entries[name] = hashlib.sha256(data).hexdigest()
+                need(os.fstat(fd).st_ctime_ns == info.st_ctime_ns, "audit entry changed during scan")
+            finally:
+                os.close(fd)
+        need(os.fstat(directory).st_ctime_ns == before.st_ctime_ns, "audit directory changed during scan")
+        return json.dumps(entries, sort_keys=True) + "\n"
+    finally:
+        os.close(directory)
+
+
+def verify_history(marker, receipt):
+    trusted(marker)
+    info = marker.stat()
+    need(info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600, "unsafe pause receipt")
+    need(marker.read_text() == receipt + audit_snapshot(), "pause receipt or audit history mismatch")
+
+
 def verify(ca, transition=False):
     """During interrupted transitions accept only the two exact managed variants."""
     trusted(CFG, True)
@@ -298,21 +335,27 @@ def pause(ca, receipt=None):
         if os.path.lexists(SUDO):
             trusted(SUDO)
             need(SUDO.read_text() == content(ca)[SUDO], "foreign sudoers")
-        if receipt is None:
-            receipt = pause_receipt(ca)
-        if recovering:
-            trusted(marker)
-            need(marker.read_text() == receipt, "pause receipt mismatch")
-        else:
-            publish(marker, receipt, 0o600)
-        SUDO.unlink(missing_ok=True)
-        publish(CFG / "sshd.conf", revoked_config(ca), 0o644, replace=True)
-        if pwd.getpwnam(USER).pw_shell != "/usr/sbin/nologin":
-            call("usermod", "-s", "/usr/sbin/nologin", USER)
+        was_active = (shell.pw_shell == str(SERVER) and SUDO.exists()
+                      and settings.read_text() == content(ca)[settings])
+        try:
+            if receipt is None:
+                receipt = pause_receipt(ca)
+            if not recovering:
+                publish(marker, receipt, 0o600)
+        finally:
+            SUDO.unlink(missing_ok=True)
+            publish(CFG / "sshd.conf", revoked_config(ca), 0o644, replace=True)
+            if pwd.getpwnam(USER).pw_shell != "/usr/sbin/nologin":
+                call("usermod", "-s", "/usr/sbin/nologin", USER)
     if group:
         events = Path("/sys/fs/cgroup") / group.lstrip("/") / "cgroup.events"
         need(not events.parent.exists() or "populated 0" in events.read_text().splitlines(), "unit still has children")
     check_revoked(ca)
+    if recovering:
+        verify_history(marker, receipt)
+    else:
+        need(was_active, "missing prior audit snapshot")
+        publish(marker, receipt + audit_snapshot(), 0o600, replace=True)
 
 
 def main(args, arming=None):
@@ -343,9 +386,8 @@ def main(args, arming=None):
         if mode == "apply" and not os.path.lexists(CFG):
             create(ca)
         if mode == "resume":
-            trusted(marker)
-            need(marker.read_text() == pause_receipt(ca), "pause receipt mismatch")
             check_revoked(ca)
+            verify_history(marker, pause_receipt(ca))
         else:
             need(not os.path.lexists(marker), "paused installation requires explicit resume")
             verify(ca)

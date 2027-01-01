@@ -123,6 +123,34 @@ def control():
             if step == "pause":
                 retained = {p.name: p.read_bytes() for p in host.STATE.iterdir()}
                 assert len(retained) == 2
+                entry = host.STATE / next(iter(retained))
+                saved = host.CFG / "fixture-saved-record"
+                baseline = (host.CFG / "paused").read_bytes()
+                def reject_history(mode):
+                    try:
+                        host.main([mode, str(ca), fp])
+                    except ValueError:
+                        assert not listening() and not host.SUDO.exists()
+                        assert (host.CFG / "paused").read_bytes() == baseline
+                    else:
+                        raise AssertionError("changed audit history accepted")
+
+                entry.rename(saved)
+                reject_history("resume")
+                reject_history("pause")
+                entry.symlink_to(saved)
+                reject_history("resume")
+                entry.unlink()
+                os.mkfifo(entry, 0o600)
+                reject_history("resume")
+                entry.unlink()
+                saved.rename(entry)
+                os.link(entry, saved)
+                reject_history("resume")
+                saved.unlink()
+                entry.write_bytes(b"modified")
+                reject_history("resume")
+                entry.write_bytes(retained[entry.name])
                 # A foreign sudo file must survive a refused resume.
                 host.SUDO.write_text("# foreign resource\n")
                 try:
@@ -142,6 +170,18 @@ def control():
                 assert r.returncode == (1 if step == "pause" else 0)
             print("completed " + step, flush=True)
         sys.stdin.read()
+        # A failed first scan must still withdraw all privileges, and a retry
+        # cannot silently establish a later baseline for the incomplete receipt.
+        bad = host.STATE / str(uuid.uuid4())
+        bad.symlink_to(host.CFG / "managed")
+        for mode in ("pause", "pause", "resume"):
+            try:
+                host.main([mode, str(ca), fp])
+            except ValueError:
+                host.check_revoked(ca.read_text().strip())
+                bad.unlink(missing_ok=True)
+            else:
+                raise AssertionError("invalid or incomplete audit snapshot accepted")
     finally:
         if proc:
             os.killpg(proc.pid, signal.SIGTERM)
