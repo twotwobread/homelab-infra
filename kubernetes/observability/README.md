@@ -24,7 +24,14 @@
 kubectl --context homelab -n monitoring port-forward --address 127.0.0.1 svc/obs-monitor-grafana 3000:80
 ```
 
-OTLP 수신 주소는 monitoring 내부의 otel-collector 서비스다. gRPC 4317과 HTTP 4318을 지원한다. [로그 허용 형식](otel-collector/README.md)은 노드 파일 수집에만 적용된다. 직접 OTLP를 쓰는 송신자는 민감 필드를 제거해야 한다. monitoring에 신뢰하지 않는 워크로드를 배치하지 않는다. 다른 네임스페이스의 Chit을 연결하려면 송신 주체와 전송 보호를 검토하고 별도 정책을 적용한다. Grafana 대시보드는 Git에서 관리하며 UI의 임시 변경은 재시작 후 사라질 수 있다. 외부 경보 전송은 설정하지 않는다.
+OTLP 수신 주소는 monitoring 내부의 otel-collector 서비스다. gRPC 4317과 HTTP 4318을 지원한다. [로그 허용 형식](otel-collector/README.md)은 노드 파일 수집에만 적용된다. 직접 OTLP를 쓰는 송신자는 민감 필드를 제거해야 한다. monitoring에 신뢰하지 않는 워크로드를 배치하지 않는다. 다른 네임스페이스의 Chit을 연결하려면 송신 주체와 전송 보호를 검토하고 별도 정책을 적용한다. Grafana 대시보드는 Git에서 관리하며 UI의 임시 변경은 재시작 후 사라질 수 있다. 기본 monitoring 구성은 외부 경보를 보내지 않는다.
+
+## Slack 장애 알림 활성화와 복구
+
+1. 수신처는 Nika 워크스페이스의 `#homelab-infra`다. 이 채널 전용 incoming webhook이 준비될 때까지 기본 구성을 유지한다. 승인된 `homelab` context의 `monitoring` 네임스페이스에 Opaque Secret `obs-alertmanager-slack`을 먼저 준비한다. 단일 키 `webhook`에 해당 URL을 넣는다. warning과 critical 모두 이 키를 읽는다. 보호된 파일에서 키를 가져오고 URL을 Git, 명령 인자, 로그에 남기지 않는다. Secret 이름과 키의 존재만 확인한다.
+2. [monitoring Application](../argocd/applications/monitoring.yaml)의 Helm `valueFiles`에서 기본 values 파일 뒤에 `$values/kubernetes/observability/monitoring/slack-values.yaml` 한 줄을 추가한다. `grafana-dex.yaml`을 사용 중이면 그 항목도 유지한다. [선택 구성](monitoring/slack-values.yaml)은 Secret 파일을 마운트한다. Watchdog와 InfoInhibitor를 먼저 제외하고 warning·critical을 해당 수신처로 보낸다. 기존 억제·그룹 대기 규칙이 적용된다. firing·resolved 메시지에는 심각도, 그룹 상태, 경보 이름과 건수를 표시한다. 이름은 ASCII 영문자로 시작하는 1~64자의 영문·숫자·밑줄만 허용하며, 범위 밖이거나 누락되면 `UnknownAlert`로 표시한다.
+3. 저장소 루트에서 `bash .github/check.sh manifests`로 기본·활성 구성과 경로 검사를 실행한다. 통과 후 승인된 SHA와 서버 dry-run, Argo diff를 확인하고 변경된 Application을 반영한 뒤 monitoring만 수동 동기화한다. Alertmanager Pod Ready와 설정 reload 성공을 확인한다. 수신 시험은 실제 발송 승인 후 `#homelab-infra`에서 두 심각도의 발생·해소를 확인한다.
+4. 복구할 때는 추가한 valueFiles 한 줄을 Git에서 되돌린 뒤 같은 순서로 Application을 반영하고 monitoring을 수동 동기화한다. Alertmanager가 Ready이고 설정이 다시 로드됐으며 기본 수신처만 남고 webhook Secret 마운트가 사라졌는지 확인한 후 Secret을 회수한다. 수신처 오류나 URL 유출로 즉시 차단해야 하면 해당 Slack webhook을 먼저 폐기한다.
 
 ## Grafana 대시보드
 

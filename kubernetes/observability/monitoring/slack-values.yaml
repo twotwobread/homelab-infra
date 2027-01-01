@@ -1,0 +1,34 @@
+# Optional values file. The incoming webhook is bound to Nika #homelab-infra.
+alertmanager:
+  alertmanagerSpec:
+    secrets: [obs-alertmanager-slack]
+  config:
+    route:
+      routes:
+        - receiver: 'null'
+          matchers: ['alertname =~ "Watchdog|InfoInhibitor"']
+        - receiver: slack-warning
+          group_by: [namespace, alertname]
+          matchers: ['severity = "warning"']
+        - receiver: slack-critical
+          group_by: [namespace, alertname]
+          matchers: ['severity = "critical"']
+    receivers:
+      - name: 'null'
+      - name: slack-warning
+        slack_configs:
+          - &message
+            api_url_file: /etc/alertmanager/secrets/obs-alertmanager-slack/webhook
+            send_resolved: true
+            channel: ''
+            title: 'Homelab warning · {{ .Status }}'
+            text: >-
+              {{ $name := index .GroupLabels "alertname" }}{{ if match "^[A-Za-z][A-Za-z0-9_]{0,63}$" $name }}{{ $name }}{{ else }}UnknownAlert{{ end }}
+              ({{ len .Alerts }})
+            fallback: 'Homelab warning · {{ .Status }}'
+            title_link: ''
+      - name: slack-critical
+        slack_configs:
+          - <<: *message
+            title: 'Homelab critical · {{ .Status }}'
+            fallback: 'Homelab critical · {{ .Status }}'
