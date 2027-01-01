@@ -61,9 +61,10 @@ def account(action):
     return "homelab-install" if action == "install-pg16" else "homelab-ops"
 
 
-def connect(host, pinned, key, user="homelab-ops"):
-    transport = paramiko.Transport(socket.create_connection((host, 2222), timeout=8))
+def connect(host, pinned, key, user="homelab-ops", port=2222):
+    transport = paramiko.Transport(socket.create_connection((host, port), timeout=8))
     try:
+        transport.get_security_options().key_types = ("ssh-ed25519",)
         transport.start_client(timeout=8)
         if transport.get_remote_server_key() != pinned:
             raise ValueError
@@ -115,7 +116,8 @@ def secret(prompt):
 
 
 def main(args):
-    action, identifier = request_scope(args)
+    probe = args[:1] == ["--check-primary"]
+    action, identifier = request_scope(args[1:] if probe else args)
     site = site_config()
     pinned = paramiko.HostKeys(str(ROOT / "known_hosts")).lookup(
         f'[{site["host"]}]:2222')["ssh-ed25519"]
@@ -126,6 +128,14 @@ def main(args):
     wrapped = secret("Wrapped approval: ")
     cert = post(site["vault"], "sys/wrapping/unwrap", {}, wrapped)["data"]["signed_key"]
     attach(cert, key, identifier, action)
+    if probe:
+        pair = Path("/etc/ssh/ssh_host_ed25519_key.pub").read_text().split()[:2]
+        primary = paramiko.hostkeys.HostKeyEntry.from_line("localhost " + " ".join(pair)).key
+        try:
+            with connect("127.0.0.1", primary, key, port=22):
+                raise ValueError("primary listener accepted dedicated certificate")
+        except paramiko.AuthenticationException:
+            pass
     return check(site["host"], pinned, key, identifier, action)
 
 

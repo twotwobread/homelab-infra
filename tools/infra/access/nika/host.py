@@ -1,0 +1,278 @@
+"""Install and operate the nika status-only listener as root."""
+import base64
+from contextlib import suppress
+import fcntl
+import glob
+import grp
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import shlex
+import socket
+import stat
+import subprocess
+import sys
+import time
+
+SRC = Path(__file__).resolve().parents[1]
+IP = "100.64.29.60"
+VAULT = "https://nika.tail132c0e.ts.net:8200"
+CFG = Path("/etc/homelab-access")
+HOME = Path("/var/empty/homelab-access")
+STATE = Path("/var/lib/homelab-access")
+SERVER = Path("/usr/local/libexec/homelab-access")
+SUDO = Path("/etc/sudoers.d/homelab-access")
+UNIT = Path("/etc/systemd/system/homelab-status.service")
+USER = "homelab-ops"
+
+
+def need(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def call(*args):
+    result = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if (args[:4] == ("systemctl", "show", "-p", "LoadState") and result.returncode == 4
+            and result.stdout.strip() == "not-found"):
+        return "not-found"
+    result.check_returncode()
+    return result.stdout.strip()
+
+
+def file(path, content, mode=0o644):
+    with path.open("x") as f:
+        f.write(content)
+    path.chmod(mode)
+
+
+def trusted(path, directory=False):
+    info = path.lstat()
+    kind = stat.S_ISDIR if directory else stat.S_ISREG
+    need(kind(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022,
+         f"untrusted path {path}")
+
+
+def primary_files(path, seen):
+    # A Match block or alternative access provider needs separate local review.
+    path = Path(path)
+    if path in seen:
+        return
+    seen.add(path)
+    for line in path.read_text().splitlines():
+        words = shlex.split(re.sub(r"^([ \t]*[A-Za-z]+)[ \t]*=[ \t]*", r"\1 ", line), comments=True)
+        if not words:
+            continue
+        need(words[0].lower() != "match", "primary sshd Match rules need review")
+        if words[0].lower() == "include":
+            for pattern in words[1:]:
+                for child in glob.glob(str(Path("/etc/ssh") / pattern)):
+                    primary_files(child, seen)
+
+
+def check_primary():
+    primary_files("/etc/ssh/sshd_config", set())
+    config = dict(line.split(" ", 1) for line in call("/usr/sbin/sshd", "-T", "-C",
+                  f"user={USER},host=nika,addr={IP},laddr={IP},lport=22").splitlines() if " " in line)
+    if USER in config.get("denyusers", "").split():
+        return
+    for key in ("hostbasedauthentication", "gssapiauthentication", "kbdinteractiveauthentication",
+                "permitemptypasswords"):
+        need(config.get(key) == "no", "primary sshd enables " + key)
+    if config["usepam"] == "yes" and config["passwordauthentication"] == "yes":
+        def lines(name):
+            return [" ".join(words) for line in Path("/etc/pam.d", name).read_text().splitlines()
+                    if (words := shlex.split(line, comments=True))]
+
+        ssh_auth = [line for line in lines("sshd")
+                    if line.startswith(("auth ", "-auth ", "@include "))]
+        # Ubuntu also includes the account/session/password stacks; ensure they
+        # introduce no authentication lines or further includes.
+        for name in ("common-account", "common-session", "common-password"):
+            entry = "@include " + name
+            if entry in ssh_auth:
+                need(not any(x.startswith(("auth ", "-auth ", "@include ")) for x in lines(name)),
+                     "additional PAM authentication path")
+                ssh_auth.remove(entry)
+        need(ssh_auth == ["@include common-auth"], "unreviewed sshd PAM authentication")
+        common = lines("common-auth")
+        if common and common[-1] == "auth optional pam_cap.so":
+            common.pop()
+        need(len(common) == 3 and common[0] in
+             ("auth [success=1 default=ignore] pam_unix.so nullok",
+              "auth [success=1 default=ignore] pam_unix.so")
+             and common[1:] == ["auth requisite pam_deny.so", "auth required pam_permit.so"],
+             "unreviewed primary PAM authentication")
+    need(config.get("authorizedkeyscommand") == config.get("trustedusercakeys") == "none",
+         "primary external key source")
+    safe = {"none", ".ssh/authorized_keys", ".ssh/authorized_keys2"}
+    need(set(config["authorizedkeysfile"].split()) <= safe, "primary external key path")
+
+
+def site():
+    need(socket.gethostname().split(".")[0] == "nika" and
+         'PRETTY_NAME="Ubuntu 24.04.3 LTS"' in Path("/etc/os-release").read_text().splitlines(),
+         "unexpected host or release")
+    addresses = json.loads(call("ip", "-j", "-4", "addr", "show", "dev", "tailscale0"))
+    need(any(a["local"] == IP for link in addresses for a in link["addr_info"]), "tailscale address absent")
+    primary_pid = call("systemctl", "show", "-p", "MainPID", "--value", "ssh.service")
+    need(primary_pid.isdigit() and int(primary_pid) > 1, "existing management sshd is not active")
+    proc = Path("/proc", primary_pid)
+    need((proc / "exe").resolve() == Path("/usr/sbin/sshd")
+         and not re.search(rb"(?:^|[\x00 ])-[fo]", (proc / "cmdline").read_bytes()),
+         "primary sshd overrides need separate review")
+    check_primary()
+    need(Path("/usr/lib/postgresql/16/bin/pg_isready").is_file(), "PG16 client absent")
+
+
+def host_public():
+    return call("ssh-keygen", "-y", "-f", str(CFG / "host_key")).split()[:2]
+
+
+def content(ca):
+    conf = (SRC / "sshd.conf").read_text().replace("/etc/ssh/homelab-access-host", str(CFG / "host_key"))
+    conf = conf.replace("/etc/ssh/homelab-access-ca.pub", str(CFG / "ca.pub"))
+    return {SERVER: (SRC / "server").read_text(), SUDO: (SRC / "sudoers").read_text(),
+            UNIT: (SRC / "nika/homelab-status.service").read_text(),
+            CFG / "sshd.conf": f"AddressFamily inet\nListenAddress {IP}\n" + conf,
+            CFG / "ca.pub": ca + "\n", CFG / "site.json": json.dumps({"host": IP, "vault": VAULT}) + "\n"}
+
+
+def verify(ca):
+    trusted(CFG, True)
+    for path, text in content(ca).items():
+        trusted(path)
+        need(path.read_text() == text, f"conflict at {path}")
+    trusted(HOME, True)
+    account = pwd.getpwnam(USER)
+    need(account.pw_dir == str(HOME) and account.pw_shell == str(SERVER) and not any(HOME.iterdir())
+         and call("getent", "shadow", USER).split(":")[1] == "*"
+         and call("id", "-Gn", USER) == USER, "dedicated account drift")
+    info = STATE.lstat()
+    need(stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o700 and
+         info.st_uid == account.pw_uid, "replay directory drift")
+    trusted(CFG / "host_key")
+    need(stat.S_IMODE((CFG / "host_key").stat().st_mode) == 0o600, "host key permissions")
+    trusted(CFG / "known_hosts")
+    need((CFG / "known_hosts").read_text() == f"[{IP}]:2222 " + " ".join(host_public()) + "\n", "host pin drift")
+    trusted(CFG / "managed")
+    need((CFG / "managed").read_text() == str(account.pw_uid) + "\n", "missing installation receipt")
+    call("visudo", "-c")
+    rules = {line.strip().replace("\\:", ":").replace("\\=", "=") for line in call("sudo", "-l", "-U", USER).splitlines()
+             if line.lstrip().startswith("(")}
+    need(rules == {"(nobody) NOPASSWD: /usr/bin/dpkg-query -W -f=${db:Status-Status} postgresql-16",
+                   "(postgres) NOPASSWD: /usr/lib/postgresql/16/bin/pg_isready -q -h /var/run/postgresql -p 5432"},
+         "unexpected effective sudo rules")
+    call("/usr/sbin/sshd", "-t", "-f", str(CFG / "sshd.conf"))
+    need(call("systemctl", "show", "-p", "FragmentPath", "--value", UNIT.name) == str(UNIT)
+         and not call("systemctl", "show", "-p", "DropInPaths", "--value", UNIT.name), "unit override")
+
+
+def listeners():
+    return [line.split()[3] for line in call("ss", "-H", "-ltn", "sport = :2222").splitlines()]
+
+
+def create(ca):
+    paths = [CFG, HOME, STATE, SERVER, SUDO, UNIT, Path("/run/homelab-access-sshd.pid")]
+    for path in paths:
+        need(not os.path.lexists(path), f"existing resource {path}")
+        for parent in path.parents:
+            if parent.exists() and parent != Path("/var/run"):
+                trusted(parent, True)
+    need(call("systemctl", "show", "-p", "LoadState", "--value", UNIT.name) == "not-found",
+         "existing systemd unit")
+    need(not listeners(), "port 2222 occupied")
+    for lookup in (pwd.getpwnam, grp.getgrnam):
+        with suppress(KeyError):
+            lookup(USER)
+            raise ValueError("account or group exists")
+    call("visudo", "-cf", str(SRC / "sudoers"))
+    for path in (CFG, HOME, SERVER.parent):
+        path.mkdir(parents=True, exist_ok=True, mode=0o755)
+        trusted(path, True)
+    call("useradd", "--system", "--user-group", "--no-create-home", "--home-dir", str(HOME),
+         "--shell", str(SERVER), "--password", "*", USER)
+    STATE.mkdir(mode=0o700)
+    account = pwd.getpwnam(USER)
+    os.chown(STATE, account.pw_uid, account.pw_gid)
+    for path, text in content(ca).items():
+        file(path, text, 0o755 if path == SERVER else 0o440 if path == SUDO else 0o644)
+    call("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(CFG / "host_key"))
+    file(CFG / "known_hosts", f"[{IP}]:2222 " + " ".join(host_public()) + "\n")
+    call("systemctl", "daemon-reload")
+    file(CFG / "managed", str(account.pw_uid) + "\n", 0o600)
+
+
+def main(args):
+    need(os.getuid() == 0 and len(args) == 3 and args[0] in {"apply", "check", "pause", "resume"},
+         "usage: host.py apply|check|pause|resume CA.pub SHA256:fingerprint")
+    for path in (SRC, *SRC.parents, SRC / "nika"):
+        trusted(path, True)
+    for path in (Path(__file__), SRC / "sshd.conf", SRC / "server", SRC / "sudoers",
+                 SRC / "nika/homelab-status.service"):
+        trusted(path)
+    mode, public, fingerprint = args
+    parts = Path(public).read_text().split()
+    need(len(parts) >= 2 and parts[0] == "ssh-ed25519", "invalid CA")
+    digest = hashlib.sha256(base64.b64decode(parts[1], validate=True)).digest()
+    need(fingerprint == "SHA256:" + base64.b64encode(digest).decode().rstrip("="), "CA fingerprint mismatch")
+    ca = " ".join(parts[:2])
+    with open("/run/homelab-status-bootstrap.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if mode == "pause":
+            trusted(UNIT)
+            need(UNIT.read_text() == content(ca)[UNIT] and (CFG / "ca.pub").read_text() == ca + "\n",
+                 "foreign unit or CA")
+            call("systemctl", "disable", "--now", UNIT.name)
+            need(not listeners(), "port still listening")
+            return
+        site()
+        if mode == "apply" and not os.path.lexists(CFG):
+            create(ca)
+        verify(ca)
+        if mode in {"apply", "resume"}:
+            try:
+                call("systemctl", "enable", "--now", UNIT.name)
+                call("systemctl", "is-active", "--quiet", UNIT.name)
+                for _ in range(50):
+                    if listeners() == [IP + ":2222"]:
+                        break
+                    time.sleep(.1)
+                need(listeners() == [IP + ":2222"], "unexpected listener")
+            except Exception:
+                call("systemctl", "disable", "--now", UNIT.name)
+                raise
+        need(listeners() == [IP + ":2222"], "listener absent or unexpected")
+        pid = call("systemctl", "show", "-p", "MainPID", "--value", UNIT.name)
+        need(pid.isdigit() and int(pid) > 1 and f"pid={pid}," in
+             call("ss", "-H", "-ltnp", "sport = :2222"), "unexpected listener owner")
+        print(call("ssh-keygen", "-lf", str(CFG / "known_hosts")))
+
+
+if __name__ == "__main__":
+    os.environ.clear()
+    os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", LC_ALL="C")
+    os.umask(0o022)
+    try:
+        args = sys.argv[1:]
+        if args[:1] == ["session"]:
+            active = False
+            try:
+                for step in ("apply", "pause", "resume"):
+                    if step != "apply":
+                        need(sys.stdin.readline() == step + "\n", "session interrupted")
+                    main([step, *args[1:]])
+                    active = step != "pause"
+                    print("completed " + step, flush=True)
+                need(sys.stdin.readline() == "finish\n", "recovery check missing")
+                active = False
+            finally:
+                if active:
+                    main(["pause", *args[1:]])
+        else:
+            main(args)
+    except (ValueError, OSError, KeyError, subprocess.SubprocessError) as error:
+        sys.exit(str(error) if isinstance(error, ValueError) else "Host operation refused. Inspect dedicated resources.")

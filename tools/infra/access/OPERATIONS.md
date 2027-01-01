@@ -43,3 +43,5 @@ fixture 전용 sshd가 두 계정을 구분한다. 두 계정은 root 소유 177
 ## 로컬 검증
 
 저장소 루트에서 `bash tools/infra/access/fixture.sh`를 실행한다. Docker와 로컬 Vault 바이너리(기본 ~/.local/bin/vault)가 필요하다. 이미지 빌드는 패키지를 내려받으며 시험 컨테이너는 네트워크 none, 공개 포트·호스트 마운트 없이 실행된다. Vault dev TLS, SSH 키와 PG16 인스턴스는 런타임에 생성한다. 정상 조회 및 거부 시나리오가 모두 통과하면 종료 코드 0을 반환한다.
+
+nika 실제 적용용 진입점과 운영자의 일괄 검증은 [nika 전용 운영 절차](nika/OPERATIONS.md)에 있다.
