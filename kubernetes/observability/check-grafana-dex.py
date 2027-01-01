@@ -9,7 +9,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 VALUES = ROOT / "kubernetes/observability/monitoring"
-CALLBACK = "http://localhost:3000/login/generic_oauth"
+CALLBACK = "https://nika.tail132c0e.ts.net:8443/grafana/login/generic_oauth"
 dex = yaml.safe_load((ROOT / "auth/dex/config.yaml.example").read_text())
 clients = {client["id"]: client for client in dex["staticClients"]}
 assert "homelab-grafana" not in clients
@@ -56,6 +56,8 @@ for active in (False, True):
     assert oauth.getboolean("allow_sign_up") and "openid" in oauth["scopes"].split()
     assert not oauth.get("org_mapping") and not oauth.getboolean("skip_org_role_sync", fallback=False)
     assert ini["server"]["root_url"] + "login/generic_oauth" == CALLBACK
+    assert not ini["server"].getboolean("serve_from_sub_path")
+    assert ini["security"].getboolean("cookie_secure")
     assert not ini["auth"].getboolean("disable_login_form") and not oauth.getboolean("auto_login")
     assert oauth["client_id"] == "homelab-grafana"
     assert all(oauth.getboolean(key) for key in ("enabled", "use_pkce", "validate_id_token", "role_attribute_strict"))

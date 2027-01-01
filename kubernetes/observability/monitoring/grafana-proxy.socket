@@ -1,0 +1,8 @@
+[Unit]
+Description=Loopback socket for Grafana Tailscale Serve
+
+[Socket]
+ListenStream=127.0.0.1:13000
+
+[Install]
+WantedBy=sockets.target

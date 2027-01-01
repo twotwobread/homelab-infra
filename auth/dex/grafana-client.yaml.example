@@ -3,4 +3,4 @@
   name: Homelab Grafana
   secretEnv: GRAFANA_OIDC_CLIENT_SECRET
   redirectURIs:
-    - http://localhost:3000/login/generic_oauth
+    - https://nika.tail132c0e.ts.net:8443/grafana/login/generic_oauth
