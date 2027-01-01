@@ -1,0 +1,8 @@
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultConnection
+metadata:
+  namespace: chit-prod
+  name: chit-vault
+spec:
+  address: https://nika.tail132c0e.ts.net:8200
+  skipTLSVerify: false

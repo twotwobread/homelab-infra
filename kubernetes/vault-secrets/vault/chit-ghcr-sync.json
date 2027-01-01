@@ -1,0 +1,10 @@
+{
+  "bound_service_account_names": ["chit-ghcr-sync"],
+  "bound_service_account_namespaces": ["chit-prod"],
+  "audience": "https://kubernetes.default.svc.cluster.local",
+  "token_policies": ["chit-ghcr-sync"],
+  "token_no_default_policy": true,
+  "token_type": "batch",
+  "token_ttl": "60s",
+  "token_max_ttl": "60s"
+}
