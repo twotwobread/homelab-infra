@@ -8,7 +8,7 @@
 
 외부 공급자가 chit-prod의 chit-tunnel-credentials Secret에 해당 터널 전용 credentials.json 키를 제공한다. 터널 관리용 계정 인증서와 DNS 편집 권한은 Pod에 필요하지 않다. 자격 원문·생성 YAML·실제 입력은 Git, 셸 인수와 로그에 저장하지 않는다. 진단 포트 2000은 kubelet readiness용이다. 이 후보는 Service나 공개 진단 경로를 만들지 않는다.
 
-로컬 Docker에 deployment.yaml의 고정 이미지를 준비한 뒤 이 디렉터리에서 Python 3, PyYAML, kubectl로 `python3 verify.py`를 실행한다. 합성 입력으로 렌더하고 네트워크를 차단한 컨테이너에서 실제 ingress validate와 rule을 실행한다. 기대 결과는 OK, 지정 호스트의 일반 요청만 내부 API, 나머지 시험 요청은 404다.
+로컬 Docker에 deployment.yaml의 고정 이미지를 준비한 뒤 이 디렉터리에서 Python 3, PyYAML, kubectl로 `python3 verify.py`를 실행한다. 호스트를 위치 인수로 주면 해당 이름을 사용한다. 합성 UUID로 렌더하고 네트워크를 차단한 컨테이너에서 실제 ingress validate와 rule을 실행한다. 기대 결과는 OK, 지정 호스트의 일반 요청만 내부 API, 나머지 시험 요청은 404다.
 
 ## release
 

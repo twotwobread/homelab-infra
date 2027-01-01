@@ -1,4 +1,5 @@
 """Exercise the rendered ingress with the pinned image and networking disabled."""
+import argparse
 from pathlib import Path
 import subprocess
 import sys
@@ -7,7 +8,9 @@ import tempfile
 import yaml
 
 here = Path(__file__).resolve().parent
-host = "chit.example.invalid"
+parser = argparse.ArgumentParser()
+parser.add_argument("hostname", nargs="?", default="chit.example.invalid")
+host = parser.parse_args().hostname
 tunnel = "00000000-0000-4000-8000-000000000001"
 
 
