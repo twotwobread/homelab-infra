@@ -1,0 +1,6 @@
+# First matching rule wins. Substitute the observed private API source.
+local   all   postgres                         peer
+hostssl chit  chit_migrator  127.0.0.1/32      scram-sha-256
+hostssl chit  chit_api       API_SOURCE_CIDR   scram-sha-256
+host    all   all            0.0.0.0/0         reject
+host    all   all            ::/0              reject
