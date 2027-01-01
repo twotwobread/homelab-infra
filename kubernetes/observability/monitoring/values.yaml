@@ -59,6 +59,23 @@ prometheus:
         static_configs:
           - targets: [karpenter.karpenter.svc:8080]
 
+      # Single-replica ClusterIP services. Keep only counters used by the dashboards.
+      - job_name: otel-gateway
+        static_configs:
+          - targets: [otel-collector.monitoring.svc:8888]
+        metric_relabel_configs:
+          - {source_labels: [__name__], regex: 'otelcol_(receiver_(accepted|refused)_spans|exporter_send_failed_(spans|log_records))', action: keep}
+      - job_name: loki
+        static_configs:
+          - targets: [loki.monitoring.svc:3100]
+        metric_relabel_configs:
+          - {source_labels: [__name__], regex: 'loki_(distributor_lines_received_total|discarded_samples_total)', action: keep}
+      - job_name: tempo
+        static_configs:
+          - targets: [tempo.monitoring.svc:3200]
+        metric_relabel_configs:
+          - {source_labels: [__name__], regex: 'tempo_ingester_(blocks_flushed|failed_flushes)_total', action: keep}
+
 alertmanager:
   alertmanagerSpec:
     nodeSelector: *minipc
@@ -175,5 +192,266 @@ extraManifests:
             {"id": 4, "title": "Ready nodes", "type": "timeseries", "datasource": "Prometheus",
              "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8}, "targets": [
                {"refId": "A", "expr": "kube_node_status_condition{condition=\"Ready\",status=\"true\"}"}]}
+          ]
+        }
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: obs-monitor-homelab-overview
+      namespace: monitoring
+      labels: {grafana_dashboard: "1"}
+    data:
+      homelab-overview.json: |
+        {
+          "uid": "homelab-overview", "title": "Homelab Overview", "schemaVersion": 39,
+          "description": "Host utilization covers nodes running node-exporter. Gaps indicate missing samples.",
+          "tags": ["homelab"], "refresh": "1m", "time": {"from": "now-6h", "to": "now"},
+          "panels": [
+            {
+              "id": 1, "title": "CPU busy by node", "type": "timeseries",
+              "description": "Host utilization covers nodes running node-exporter. Gaps indicate missing samples.", "datasource": "Prometheus",
+              "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "(1 - avg by(namespace,pod) (rate(node_cpu_seconds_total{job=\"node-exporter\",mode=\"idle\"}[5m]))) * on(namespace,pod) group_left(node) max by(namespace,pod,node) (kube_pod_info{namespace=\"monitoring\"})", "legendFormat": "{{`{{node}}`}}"}
+              ]
+            },
+            {
+              "id": 2, "title": "Memory used by node", "type": "timeseries",
+              "description": "Host utilization covers nodes running node-exporter. Gaps indicate missing samples.", "datasource": "Prometheus",
+              "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * on(namespace,pod) group_left(node) max by(namespace,pod,node) (kube_pod_info{namespace=\"monitoring\"})", "legendFormat": "{{`{{node}}`}}"}
+              ]
+            },
+            {
+              "id": 3, "title": "Root filesystem used by node", "type": "timeseries",
+              "description": "Host utilization covers nodes running node-exporter. Gaps indicate missing samples.", "datasource": "Prometheus",
+              "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "(1 - node_filesystem_avail_bytes{mountpoint=\"/\"} / node_filesystem_size_bytes{mountpoint=\"/\"}) * on(namespace,pod) group_left(node) max by(namespace,pod,node) (kube_pod_info{namespace=\"monitoring\"})", "legendFormat": "{{`{{node}}`}}"}
+              ]
+            },
+            {
+              "id": 4, "title": "Node Ready", "type": "timeseries",
+              "description": "1 = Ready. 0 = False or Unknown. Removed nodes disappear.", "datasource": "Prometheus",
+              "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "kube_node_status_condition{condition=\"Ready\",status=\"true\"}", "legendFormat": "{{`{{node}}`}}"}
+              ]
+            },
+            {
+              "id": 5, "title": "Firing alerts", "type": "timeseries",
+              "description": "No series when no alert is firing or the alert source is unavailable.", "datasource": "Prometheus",
+              "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "count by(severity) (ALERTS{alertstate=\"firing\"})", "legendFormat": "{{`{{severity}}`}}"}
+              ]
+            }
+          ]
+        }
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: obs-monitor-homelab-hybrid
+      namespace: monitoring
+      labels: {grafana_dashboard: "1"}
+    data:
+      homelab-hybrid.json: |
+        {
+          "uid": "homelab-hybrid", "title": "Hybrid Infrastructure", "schemaVersion": 39,
+          "description": "Groups nodes by kubelet provider ID. An absent group has no matching reported node. Unknown providers are excluded.",
+          "tags": ["homelab"], "refresh": "1m", "time": {"from": "now-6h", "to": "now"},
+          "panels": [
+            {
+              "id": 1, "title": "Registered nodes", "type": "timeseries",
+              "description": "Groups nodes by kubelet provider ID. An absent group has no matching reported node. Unknown providers are excluded.", "datasource": "Prometheus",
+              "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "sum((max by(node) (kube_node_info)) * on(node) max by(node) (kube_node_info{provider_id=~\"k3s://.+\"}))", "legendFormat": "On-prem"},
+                {"refId": "B", "expr": "sum((max by(node) (kube_node_info)) * on(node) max by(node) (kube_node_info{provider_id=~\"aws://.+\"}))", "legendFormat": "AWS"}
+              ]
+            },
+            {
+              "id": 2, "title": "Ready nodes", "type": "timeseries",
+              "description": "Groups nodes by kubelet provider ID. An absent group has no matching reported node. Unknown providers are excluded.", "datasource": "Prometheus",
+              "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "sum((kube_node_status_condition{condition=\"Ready\",status=\"true\"}) * on(node) max by(node) (kube_node_info{provider_id=~\"k3s://.+\"}))", "legendFormat": "On-prem"},
+                {"refId": "B", "expr": "sum((kube_node_status_condition{condition=\"Ready\",status=\"true\"}) * on(node) max by(node) (kube_node_info{provider_id=~\"aws://.+\"}))", "legendFormat": "AWS"}
+              ]
+            },
+            {
+              "id": 3, "title": "Allocatable CPU (cores)", "type": "timeseries",
+              "description": "Groups nodes by kubelet provider ID. An absent group has no matching reported node. Unknown providers are excluded.", "datasource": "Prometheus",
+              "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "sum((kube_node_status_allocatable{resource=\"cpu\",unit=\"core\"}) * on(node) max by(node) (kube_node_info{provider_id=~\"k3s://.+\"}))", "legendFormat": "On-prem"},
+                {"refId": "B", "expr": "sum((kube_node_status_allocatable{resource=\"cpu\",unit=\"core\"}) * on(node) max by(node) (kube_node_info{provider_id=~\"aws://.+\"}))", "legendFormat": "AWS"}
+              ]
+            },
+            {
+              "id": 4, "title": "Allocatable memory", "type": "timeseries",
+              "description": "Groups nodes by kubelet provider ID. An absent group has no matching reported node. Unknown providers are excluded.", "datasource": "Prometheus",
+              "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "bytes", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "sum((kube_node_status_allocatable{resource=\"memory\",unit=\"byte\"}) * on(node) max by(node) (kube_node_info{provider_id=~\"k3s://.+\"}))", "legendFormat": "On-prem"},
+                {"refId": "B", "expr": "sum((kube_node_status_allocatable{resource=\"memory\",unit=\"byte\"}) * on(node) max by(node) (kube_node_info{provider_id=~\"aws://.+\"}))", "legendFormat": "AWS"}
+              ]
+            }
+          ]
+        }
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: obs-monitor-homelab-karpenter
+      namespace: monitoring
+      labels: {grafana_dashboard: "1"}
+    data:
+      homelab-karpenter.json: |
+        {
+          "uid": "homelab-karpenter", "title": "Karpenter Autoscaling", "schemaVersion": 39,
+          "description": "Latency is the 1h event p95. Idle windows have no percentile. Pending counts include all namespaces.",
+          "tags": ["homelab"], "refresh": "1m", "time": {"from": "now-6h", "to": "now"},
+          "panels": [
+            {
+              "id": 1, "title": "NodeClaim Ready transition · p95", "type": "timeseries",
+              "description": "Latency is the 1h event p95. Idle windows have no percentile. Pending counts include all namespaces.", "datasource": "Prometheus",
+              "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "histogram_quantile(0.95, sum by(le) (rate(operator_nodeclaim_status_condition_transition_seconds_bucket{job=\"karpenter\",type=\"Ready\",status=\"Unknown\",to_status=\"True\"}[1h])))", "legendFormat": "Ready"}
+              ]
+            },
+            {
+              "id": 2, "title": "NodeClaim termination · p95", "type": "timeseries",
+              "description": "Latency is the 1h event p95. Idle windows have no percentile. Pending counts include all namespaces.", "datasource": "Prometheus",
+              "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "histogram_quantile(0.95, sum by(le) (rate(karpenter_nodeclaims_termination_duration_seconds_bucket{job=\"karpenter\"}[1h])))", "legendFormat": "Termination"}
+              ]
+            },
+            {
+              "id": 3, "title": "NodeClaim events · last 15m", "type": "timeseries",
+              "description": "Latency is the 1h event p95. Idle windows have no percentile. Pending counts include all namespaces.", "datasource": "Prometheus",
+              "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "sum by(nodepool) (increase(karpenter_nodeclaims_created_total[15m]))", "legendFormat": "created {{`{{nodepool}}`}}"},
+                {"refId": "B", "expr": "sum by(nodepool) (increase(karpenter_nodeclaims_terminated_total[15m]))", "legendFormat": "terminated {{`{{nodepool}}`}}"}
+              ]
+            },
+            {
+              "id": 4, "title": "Pending and unschedulable pods", "type": "timeseries",
+              "description": "Latency is the 1h event p95. Idle windows have no percentile. Pending counts include all namespaces.", "datasource": "Prometheus",
+              "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "sum(kube_pod_status_phase{phase=\"Pending\"})", "legendFormat": "Pending"},
+                {"refId": "B", "expr": "sum(kube_pod_status_unschedulable)", "legendFormat": "Unschedulable"}
+              ]
+            },
+            {
+              "id": 5, "title": "HPA replicas", "type": "timeseries",
+              "description": "Latency is the 1h event p95. Idle windows have no percentile. Pending counts include all namespaces.", "datasource": "Prometheus",
+              "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "kube_horizontalpodautoscaler_status_current_replicas", "legendFormat": "{{`{{namespace}}`}}/{{`{{horizontalpodautoscaler}}`}} current"},
+                {"refId": "B", "expr": "kube_horizontalpodautoscaler_status_desired_replicas", "legendFormat": "{{`{{namespace}}`}}/{{`{{horizontalpodautoscaler}}`}} desired"}
+              ]
+            }
+          ]
+        }
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: obs-monitor-homelab-observability
+      namespace: monitoring
+      labels: {grafana_dashboard: "1"}
+    data:
+      homelab-observability.json: |
+        {
+          "uid": "homelab-observability", "title": "Observability Health", "schemaVersion": 39,
+          "description": "Rates use 5m windows. Check target health for gaps. Zero means the counter was scraped and did not increase.",
+          "tags": ["homelab"], "refresh": "1m", "time": {"from": "now-6h", "to": "now"},
+          "panels": [
+            {
+              "id": 1, "title": "Prometheus targets down", "type": "timeseries",
+              "description": "Rates use 5m windows. Check target health for gaps. Zero means the counter was scraped and did not increase.", "datasource": "Prometheus",
+              "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "sum by(job) (1 - up)", "legendFormat": "{{`{{job}}`}}"}
+              ]
+            },
+            {
+              "id": 2, "title": "Prometheus samples ingested", "type": "timeseries",
+              "description": "Rates use 5m windows. Check target health for gaps. Zero means the counter was scraped and did not increase.", "datasource": "Prometheus",
+              "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "ops", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "sum(rate(prometheus_tsdb_head_samples_appended_total{job=\"obs-monitor-kube-prometheu-prometheus\"}[5m]))", "legendFormat": "samples/s"}
+              ]
+            },
+            {
+              "id": 3, "title": "Prometheus TSDB persisted blocks", "type": "timeseries",
+              "description": "Rates use 5m windows. Check target health for gaps. Zero means the counter was scraped and did not increase.", "datasource": "Prometheus",
+              "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "bytes", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "prometheus_tsdb_storage_blocks_bytes", "legendFormat": "Blocks"}
+              ]
+            },
+            {
+              "id": 4, "title": "Storage PVC utilization", "type": "timeseries",
+              "description": "Rates use 5m windows. Check target health for gaps. Zero means the counter was scraped and did not increase.", "datasource": "Prometheus",
+              "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "max by(persistentvolumeclaim) (kubelet_volume_stats_used_bytes{job=\"kubelet\",namespace=\"monitoring\",persistentvolumeclaim=~\"prometheus-.+|data-tempo-0\"} / kubelet_volume_stats_capacity_bytes)", "legendFormat": "{{`{{persistentvolumeclaim}}`}}"}
+              ]
+            },
+            {
+              "id": 5, "title": "Gateway span throughput", "type": "timeseries",
+              "description": "Rates use 5m windows. Check target health for gaps. Zero means the counter was scraped and did not increase.", "datasource": "Prometheus",
+              "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "ops", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "sum(rate(otelcol_receiver_accepted_spans{job=\"otel-gateway\"}[5m]))", "legendFormat": "Accepted/s"},
+                {"refId": "B", "expr": "sum(rate(otelcol_receiver_refused_spans{job=\"otel-gateway\"}[5m]))", "legendFormat": "Refused/s"},
+                {"refId": "C", "expr": "sum(rate(otelcol_exporter_send_failed_spans{job=\"otel-gateway\"}[5m]))", "legendFormat": "Export failed/s"}
+              ]
+            },
+            {
+              "id": 6, "title": "Loki log throughput", "type": "timeseries",
+              "description": "Rates use 5m windows. Check target health for gaps. Zero means the counter was scraped and did not increase.", "datasource": "Prometheus",
+              "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "ops", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "sum(rate(loki_distributor_lines_received_total{job=\"loki\"}[5m]))", "legendFormat": "Received lines/s"},
+                {"refId": "B", "expr": "sum(rate(loki_discarded_samples_total{job=\"loki\"}[5m]))", "legendFormat": "Discarded lines/s"},
+                {"refId": "C", "expr": "sum(rate(otelcol_exporter_send_failed_log_records{job=\"otel-gateway\"}[5m]))", "legendFormat": "Gateway export failures/s"}
+              ]
+            },
+            {
+              "id": 7, "title": "Tempo block flushes · last hour", "type": "timeseries",
+              "description": "Rates use 5m windows. Check target health for gaps. Zero means the counter was scraped and did not increase.", "datasource": "Prometheus",
+              "gridPos": {"x": 0, "y": 24, "w": 12, "h": 8},
+              "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+              "targets": [
+                {"refId": "A", "expr": "sum(increase(tempo_ingester_blocks_flushed_total{job=\"tempo\"}[1h]))", "legendFormat": "Flushed"},
+                {"refId": "B", "expr": "sum(increase(tempo_ingester_failed_flushes_total{job=\"tempo\"}[1h]))", "legendFormat": "Failed"}
+              ]
+            }
           ]
         }
