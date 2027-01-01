@@ -1,0 +1,31 @@
+# 홈랩 관측 스택 운영
+
+[설계와 계측 범위](../../docs/plans/observability.md)를 바탕으로 네 Application을 독립적으로 동기화한다. 모두 Git의 develop을 추적한다. 첫 배포는 수동이며 자동 삭제와 자동 복구를 사용하지 않는다. 배포 전후 실제 상태는 Argo CD와 Kubernetes에서 대조한다.
+
+| Application | 입력 | 확인할 결과 |
+|---|---|---|
+| monitoring | [Helm values](monitoring/values.yaml) | Grafana, Prometheus, Alertmanager, Karpenter와 로컬 노드 지표 |
+| tempo | [Kustomize](tempo/kustomization.yaml) | OTLP gRPC 수신, TraceQL 조회 |
+| loki | [Kustomize](loki/kustomization.yaml) | OTLP 로그 수신과 trace_id 메타데이터 검색 |
+| otel-collector | [Kustomize](otel-collector/kustomization.yaml) | 단일 Gateway와 로컬 두 노드의 Agent |
+
+## 최초 적용
+
+1. 저장소 루트에서 현재 context가 homelab인지, Argo CD가 argocd에 있는지 확인한다. 다른 프로젝트의 CRD, 동일 이름의 앱, 기존 PVC와의 충돌이 있으면 중단한다. CI는 체크섬을 확인한 차트와 세 Kustomize 디렉터리를 렌더링해 프로젝트 권한과 대조한다.
+2. 승인된 병합 SHA에서 [네임스페이스](namespace.yaml)와 [프로젝트](../argocd/projects/observability.yaml)를 서버 dry-run 후 적용한다. monitoring에 obs-grafana Secret이 없을 때만 admin-user와 무작위 admin-password를 보호된 입력으로 생성한다. 인증값은 Git, 셸 인자, 로그에 남기지 않는다. 재배포 때 기존 값을 유지한다.
+3. [Application 정의](../argocd/applications/) 중 위 네 개만 argocd에 적용한다. CRD를 먼저 확인하고 설치한 뒤 사용자 정의 리소스를 포함한 렌더 결과에 서버 dry-run을 실행한다. Argo CD에서 Git SHA와 차트 버전을 대조하고 삭제 없이 동기화한다. Loki와 Tempo 준비 후 Gateway 수집을 확인한다. Karpenter 앱이나 워커는 동기화 대상에서 제외한다.
+4. 각 앱이 Synced와 Healthy인지, 실제 SHA가 일치하는지 확인한다. Pod 재시작, 이벤트, PVC 바인딩과 Prometheus의 up 지표를 함께 확인한다. local-path는 노드에 종속된다. Prometheus 12Gi, Tempo와 Loki 각 4Gi의 요청량은 디스크 사용 상한을 강제하지 않는다. 24시간 동안 공간·메모리·수집 누락을 관찰하고 파일시스템 여유가 20% 아래로 내려가면 입력을 중단한다.
+
+## 조회와 경계
+
+저장소 루트에서 아래 명령으로 홈랩의 monitoring 네임스페이스에 있는 Grafana 서비스를 로컬 루프백에만 연결한다. 실행 중 http://127.0.0.1:3000 에서 관리자로 로그인하고 Homelab autoscaling 대시보드와 Explore의 세 데이터 소스를 확인한다. 종료하려면 Ctrl+C를 누른다.
+
+```sh
+kubectl --context homelab -n monitoring port-forward --address 127.0.0.1 svc/obs-monitor-grafana 3000:80
+```
+
+OTLP 수신 주소는 monitoring 내부의 otel-collector 서비스다. gRPC 4317과 HTTP 4318을 지원한다. [로그 허용 형식](otel-collector/README.md)은 노드 파일 수집에만 적용된다. 직접 OTLP를 쓰는 송신자는 민감 필드를 제거해야 한다. monitoring에 신뢰하지 않는 워크로드를 배치하지 않는다. 다른 네임스페이스의 Chit을 연결하려면 송신 주체와 전송 보호를 검토하고 별도 정책을 적용한다. Grafana 대시보드는 Git에서 관리하며 UI의 임시 변경은 재시작 후 사라질 수 있다. 외부 경보 전송은 설정하지 않는다.
+
+## 복구
+
+동기화를 멈추고 실패한 앱의 상태와 이벤트를 보존한다. 이전 정상 Git 설정을 복원한 뒤 해당 앱만 수동 동기화한다. 최초 설치에서 입력 중단이 필요하면 Gateway와 Agent부터 중지한다. Prometheus Operator가 관리하는 복제본은 상위 리소스에서 조정한다. PVC, CRD, 네임스페이스와 관리자 Secret은 보존한다. local-path의 Delete 정책 때문에 PVC 삭제 시 데이터도 사라질 수 있다.

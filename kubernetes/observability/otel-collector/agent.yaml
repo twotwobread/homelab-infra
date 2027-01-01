@@ -1,0 +1,53 @@
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+receivers:
+  filelog:
+    # Explicit opt-in pod prefix and container in monitoring.
+    include: [/var/log/pods/monitoring_obs-probe-*_*/probe/*.log]
+    start_at: end
+    include_file_name: false
+    resource:
+      service.name: obs-probe
+    operators: &safe_events
+      # Only complete CRI events with a fixed message and a nonzero trace ID.
+      - type: filter
+        expr: 'body not matches "^[^ ]+ stdout F (request_completed|request_failed) trace_id=[0-9a-f]{32}$" or body endsWith "trace_id=00000000000000000000000000000000"'
+      - type: regex_parser
+        regex: '^[^ ]+ stdout F (?P<event>request_completed|request_failed) trace_id=(?P<tid>[0-9a-f]{32})$'
+        trace:
+          trace_id:
+            parse_from: attributes.tid
+        on_error: drop_quiet
+      - type: move
+        from: attributes.event
+        to: body
+      - type: remove
+        field: attributes.tid
+  filelog/workload:
+    include: [/var/log/pods/monitoring_obs-optin-*_*/safe-events/*.log]
+    start_at: end
+    include_file_name: false
+    resource:
+      service.name: obs-optin
+    operators: *safe_events
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 92
+    spike_limit_mib: 16
+  batch:
+    send_batch_size: 64
+    send_batch_max_size: 128
+exporters:
+  otlp:
+    endpoint: otel-collector:4317
+    tls:
+      insecure: true
+service:
+  extensions: [health_check]
+  pipelines:
+    logs:
+      receivers: [filelog, filelog/workload]
+      processors: [memory_limiter, batch]
+      exporters: [otlp]

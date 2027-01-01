@@ -2,6 +2,9 @@
 
 AI Homelab의 온프레미스 K3s 클러스터와 AWS 연동을 관리하는 저장소입니다. 인프라 설정과 배포·점검·복구 절차를 다룹니다. 스케줄링 연구와 Operator 구현은 각각 별도 저장소에서 관리합니다.
 
+[관측 기반 설계](docs/plans/observability.md)는 Chit 부하 시험 전에 확인할 메트릭·경보 검증 기준과 Neon 지연 분석을 위해 Tempo를 선택한 근거를 설명합니다.
+[관측 스택 운영](kubernetes/observability/README.md)에서 Argo CD 최초 동기화와 Grafana 접근, 복구 절차를 확인할 수 있습니다.
+
 ## 컨트롤러가 AWS에 접근하는 방식
 
 1. [Argo CD Application](kubernetes/argocd/applications/karpenter.yaml)이 `develop`의 [Helm 설정](kubernetes/karpenter/controller-values.yaml)을 추적합니다. 컨트롤러 한 개를 MiniPC에 배치하며 고정된 이미지를 노드에 미리 적재해야 합니다.
