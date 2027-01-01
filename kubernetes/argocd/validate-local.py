@@ -10,8 +10,7 @@ module_spec = importlib.util.spec_from_file_location('render_application', root 
 module = importlib.util.module_from_spec(module_spec)
 module_spec.loader.exec_module(module)
 project = yaml.safe_load((root / 'projects/homelab-infra.yaml').read_text())['spec']
-apps = [yaml.safe_load(p.read_text()) for p in sorted((root / 'applications').glob('*.yaml'))]
-assert len(apps) == 2
+apps = [yaml.safe_load(p.read_text()) for p in [root / 'applications' / name for name in ('karpenter.yaml', 'karpenter-workers.yaml')]]
 for app in apps:
     spec = app['spec']
     assert app['metadata']['namespace'] == 'argocd'

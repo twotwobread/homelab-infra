@@ -33,6 +33,9 @@ case "${1:-}" in
     python3 -m pip install --only-binary=:all: PyYAML==6.0.3 jsonschema==4.25.1
     bash kubernetes/karpenter/check-local.sh
     python3 -B kubernetes/argocd/validate-local.py
+    fetch https://github.com/prometheus-community/helm-charts/releases/download/kube-prometheus-stack-69.8.2/kube-prometheus-stack-69.8.2.tgz monitoring.tgz \
+      cc531ea8291ceb5fe332d5fa4c9b56a214face960a82fb7f7abae42b5d52ccf9
+    python3 -B kubernetes/observability/validate-local.py "$tools/monitoring.tgz"
     ;;
   secrets)
     # Include intermediate commits even if the final diff removed the credential.

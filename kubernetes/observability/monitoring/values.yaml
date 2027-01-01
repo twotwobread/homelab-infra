@@ -1,0 +1,179 @@
+# kube-prometheus-stack 69.8.2, release obs-monitor in monitoring
+coreDns: {enabled: false}
+kubeEtcd: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeControllerManager: {enabled: false}
+kubeProxy: {enabled: false}
+defaultRules:
+  rules:
+    etcd: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubeControllerManager: false
+    kubeProxy: false
+
+kubelet:
+  namespace: monitoring
+  serviceMonitor:
+    insecureSkipVerify: false
+
+prometheusOperator:
+  kubeletService:
+    namespace: monitoring
+  namespaces: {releaseNamespace: true}
+  admissionWebhooks: {enabled: false}
+  tls: {enabled: false}
+  nodeSelector: &minipc {kubernetes.io/hostname: minipc}
+  tolerations: &controlPlane
+    - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+    - {key: CriticalAddonsOnly, operator: Exists}
+  resources:
+    requests: {cpu: 50m, memory: 96Mi}
+    limits: {memory: 256Mi}
+  prometheusConfigReloader:
+    resources:
+      requests: {cpu: 5m, memory: 16Mi}
+      limits: {memory: 64Mi}
+
+prometheus:
+  prometheusSpec:
+    nodeSelector: *minipc
+    tolerations: *controlPlane
+    retention: 7d
+    retentionSize: 8GiB
+    scrapeInterval: 60s
+    evaluationInterval: 60s
+    resources:
+      requests: {cpu: 200m, memory: 512Mi}
+      limits: {memory: 1536Mi}
+    persistentVolumeClaimRetentionPolicy: {whenDeleted: Retain, whenScaled: Retain}
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests: {storage: 12Gi}
+    additionalScrapeConfigs:
+      - job_name: karpenter
+        static_configs:
+          - targets: [karpenter.karpenter.svc:8080]
+
+alertmanager:
+  alertmanagerSpec:
+    nodeSelector: *minipc
+    tolerations: *controlPlane
+    resources:
+      requests: {cpu: 10m, memory: 32Mi}
+      limits: {memory: 128Mi}
+
+kube-state-metrics:
+  nodeSelector: *minipc
+  tolerations: *controlPlane
+  resources:
+    requests: {cpu: 25m, memory: 64Mi}
+    limits: {memory: 192Mi}
+
+prometheus-node-exporter:
+  hostNetwork: false
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - {key: kubernetes.io/hostname, operator: In, values: [minipc, homelab-pi]}
+  resources:
+    requests: {cpu: 10m, memory: 24Mi}
+    limits: {memory: 96Mi}
+
+grafana:
+  image:
+    tag: "12.4.18"
+    sha: 89a5cff883122647a8e6bedd628d747264cc657c0bdedc04e9e281388bff8dcc
+  grafana.ini:
+    auth.anonymous:
+      enabled: false
+  testFramework: {enabled: false}
+  nodeSelector: *minipc
+  tolerations: *controlPlane
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 384Mi}
+  admin:
+    existingSecret: obs-grafana
+    userKey: admin-user
+    passwordKey: admin-password
+  sidecar:
+    dashboards:
+      searchNamespace: monitoring
+    datasources:
+      searchNamespace: monitoring
+  additionalDataSources:
+    - name: Tempo
+      uid: tempo
+      type: tempo
+      access: proxy
+      url: http://tempo:3200
+      jsonData:
+        tracesToLogsV2:
+          datasourceUid: loki
+          tags:
+            - {key: service.name, value: service_name}
+          customQuery: true
+          query: '{$${__tags}} | trace_id = "$${__trace.traceId}"'
+    - name: Loki
+      uid: loki
+      type: loki
+      access: proxy
+      url: http://loki:3100
+      jsonData:
+        derivedFields:
+          - name: TraceID
+            matcherType: label
+            matcherRegex: ^trace_id$
+            datasourceUid: tempo
+            url: '$${__value.raw}'
+
+additionalPrometheusRulesMap:
+  homelab:
+    groups:
+      - name: homelab.karpenter
+        rules:
+          - alert: HomelabKarpenterMetricsUnavailable
+            expr: up{job="karpenter"} == 0 or absent(up{job="karpenter"})
+            for: 5m
+            labels: {severity: warning}
+            annotations:
+              summary: Karpenter metrics have been unavailable for five minutes
+
+extraManifests:
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: obs-monitor-autoscaling-dashboard
+      namespace: monitoring
+      labels: {grafana_dashboard: "1"}
+    data:
+      homelab-autoscaling.json: |
+        {
+          "uid": "homelab-autoscaling", "title": "Homelab autoscaling", "schemaVersion": 39,
+          "refresh": "1m", "time": {"from": "now-3h", "to": "now"},
+          "panels": [
+            {"id": 1, "title": "HPA replicas", "type": "timeseries", "datasource": "Prometheus",
+             "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8}, "targets": [
+               {"refId": "A", "expr": "kube_horizontalpodautoscaler_status_current_replicas"},
+               {"refId": "B", "expr": "kube_horizontalpodautoscaler_status_desired_replicas"},
+               {"refId": "C", "expr": "kube_horizontalpodautoscaler_spec_max_replicas"}]},
+            {"id": 2, "title": "Karpenter node claims over 15 minutes", "type": "timeseries", "datasource": "Prometheus",
+             "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8}, "targets": [
+               {"refId": "A", "expr": "sum by (nodepool) (increase(karpenter_nodeclaims_created_total[15m]))"},
+               {"refId": "B", "expr": "sum by (nodepool) (increase(karpenter_nodeclaims_terminated_total[15m]))"}]},
+            {"id": 3, "title": "Pending and unschedulable pods", "type": "timeseries", "datasource": "Prometheus",
+             "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8}, "targets": [
+               {"refId": "A", "expr": "sum by (namespace) (kube_pod_status_phase{phase=\"Pending\"})"},
+               {"refId": "B", "expr": "sum by (namespace) (kube_pod_status_unschedulable)"}]},
+            {"id": 4, "title": "Ready nodes", "type": "timeseries", "datasource": "Prometheus",
+             "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8}, "targets": [
+               {"refId": "A", "expr": "kube_node_status_condition{condition=\"Ready\",status=\"true\"}"}]}
+          ]
+        }

@@ -1,0 +1,26 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+spec:
+  project: observability
+  sources:
+    - repoURL: https://prometheus-community.github.io/helm-charts
+      chart: kube-prometheus-stack
+      targetRevision: "69.8.2"
+      helm:
+        skipTests: true
+        releaseName: obs-monitor
+        valueFiles:
+          - $values/kubernetes/observability/monitoring/values.yaml
+    - repoURL: https://github.com/twotwobread/homelab-infra.git
+      targetRevision: develop
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    syncOptions:
+      - FailOnSharedResource=true
+      - ServerSideApply=true
