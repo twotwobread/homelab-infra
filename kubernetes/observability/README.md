@@ -63,6 +63,8 @@ OTLP 수신 주소는 monitoring 내부의 otel-collector 서비스다. gRPC 431
 
 ### MiniPC 전환
 
+클러스터 외부에서는 tailnet 정책이 MiniPC의 TCP 8443 접근을 허용한 기기에서 `https://nika.tail132c0e.ts.net:8443/grafana/`를 열 수 있다. 클러스터 내부에서는 기존 Grafana ClusterIP로 직접 접근할 수 있다. 또한 `10.42.0.0/24`의 Pod는 같은 호스트명을 `10.42.0.1`로 해석하면 Dex TCP relay를 거쳐 같은 HTTPS 경로에 도달할 수 있다. 모든 경로에서 대시보드 접근에는 Grafana 인증이 필요하며 Dex 로그인에는 기존 승인 subject 검사가 적용된다.
+
 승인된 전환 시 MiniPC의 저장소 루트에서 실행한다. 먼저 아래 조회로 서비스 IP와 포트가 `10.43.1.124:80`인지, Serve의 HTTPS 8443 루트가 기존 Dex를 가리키고 `/grafana/`가 비어 있는지 확인한다. 현재 Serve 상태를 보호된 위치에 기록한다. 로그인 전에도 socket이 필요하면 사용자 lingering 설정을 확인한다.
 
 ```bash
@@ -70,6 +72,8 @@ kubectl --context homelab -n monitoring get svc obs-monitor-grafana
 tailscale serve status
 loginctl show-user "$USER" -p Linger
 ```
+
+서비스 재생성으로 ClusterIP가 바뀌면 [프록시 서비스 unit](monitoring/grafana-proxy.service)의 `ExecStart` 대상 주소를 새 IP로 갱신한다. 이미 설치한 경우에도 아래 설치와 daemon-reload를 다시 수행하고, 실행 중인 `grafana-proxy.service`를 재시작한 뒤 루프백 상태를 확인한다.
 
 같은 사용자로 unit을 설치하고 socket만 활성화한다. 첫 연결에서 서비스가 시작된다. 루프백 상태 확인이 성공하면 Serve에 경로를 추가한다. Serve가 접두사를 제거하므로 Grafana는 루트 경로로 요청을 받는다.
 
