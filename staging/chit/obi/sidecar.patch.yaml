@@ -1,0 +1,36 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chit-api
+spec:
+  template:
+    metadata:
+      labels:
+        chit-obi: enabled
+    spec:
+      shareProcessNamespace: true
+      containers:
+        - name: obi
+          image: ghcr.io/open-telemetry/opentelemetry-ebpf-instrumentation/ebpf-instrument:v1.0.1@sha256:f4425e8bde88345110e399ac1d6722a5b57d9149dc246c0b255049c3423edab8
+          args: ["--config=/config/obi.yaml"]
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 250m, memory: 384Mi}
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsUser: 0
+            seccompProfile:
+              type: RuntimeDefault
+            capabilities:
+              drop: [ALL]
+              add: [BPF, PERFMON, CHECKPOINT_RESTORE, DAC_READ_SEARCH, SYS_PTRACE, NET_RAW]
+          volumeMounts:
+            - name: obi-config
+              mountPath: /config
+              readOnly: true
+      volumes:
+        - name: obi-config
+          configMap:
+            name: chit-obi-config
