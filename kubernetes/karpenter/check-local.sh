@@ -31,7 +31,8 @@ pathlib.Path(sys.argv[2]).write_text(next(x['spec']['userData'] for x in objects
 PY
 bash -n "$OUT/bootstrap.sh"
 sh -n "$ROOT/bootstrap/homelab-worker-bootstrap"
-for suite in bootstrap guard image trial; do
+for suite in bootstrap guard image trial autoscale; do
   python3 -B -m unittest discover -s "$ROOT/$suite"
 done
+python3 -B "$ROOT/../../network/tailscale/test_policy.py"
 echo 'PASS: shell syntax and offline worker tests. No AMI or live worker tested.'

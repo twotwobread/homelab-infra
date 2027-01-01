@@ -6,6 +6,7 @@ ulimit -c 0
 stage=base
 failed() {
     echo "HOMELAB_BUILD_FAILED @RUN@ $stage" >/dev/console
+    sleep 90
     systemctl poweroff --no-block
 }
 trap failed EXIT
@@ -81,7 +82,7 @@ cat >/run/homelab-finalize <<'FINALIZE'
 #!/bin/bash
 set -euo pipefail
 exec >/dev/null 2>&1
-trap 'echo "HOMELAB_BUILD_FAILED @RUN@ finalize" >/dev/console; systemctl poweroff --no-block' EXIT
+trap 'echo "HOMELAB_BUILD_FAILED @RUN@ finalize" >/dev/console; sleep 90; systemctl poweroff --no-block' EXIT
 cloud-init clean --logs --machine-id
 rm -f /etc/ssh/ssh_host_* /root/.ssh/authorized_keys /home/ubuntu/.ssh/authorized_keys /var/lib/systemd/random-seed
 rm -rf /var/lib/cloud/instances /var/lib/cloud/instance /var/lib/cloud/seed
@@ -93,6 +94,7 @@ done
 sync
 echo 'HOMELAB_BUILD_OK @RUN@' >/dev/console
 trap - EXIT
+sleep 90
 systemctl poweroff --no-block
 FINALIZE
 systemd-run --unit=homelab-finalize --property=After=cloud-final.service --no-block /bin/bash /run/homelab-finalize

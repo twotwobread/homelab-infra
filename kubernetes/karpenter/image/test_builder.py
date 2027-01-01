@@ -34,6 +34,13 @@ class Builder(unittest.TestCase):
         self.assertLess(final.index("/etc/ssh/ssh_host_*"), success)
         self.assertGreater(final.rindex("systemctl poweroff"), success)
 
+    def test_console_observation_window(self):
+        final = self.raw.split("<<'FINALIZE'\n")[1].split("\nFINALIZE\n")[0]
+        self.assertIn('$stage" >/dev/console\n    sleep 90\n    systemctl poweroff', self.raw)
+        self.assertIn('finalize" >/dev/console; sleep 90; systemctl poweroff', final)
+        self.assertIn(f"sync\necho 'HOMELAB_BUILD_OK {self.args[2]}' >/dev/console\n"
+                      "trap - EXIT\nsleep 90\nsystemctl poweroff", final)
+
     def test_no_injection(self):
         for account, ca, run in [("x", "a"*64, "run"), ("1"*12, "0"*64, "r"),
                                  ("1"*12, "a"*64, "a;exit 1"), ("1"*12, "a"*64, "r\n")]:

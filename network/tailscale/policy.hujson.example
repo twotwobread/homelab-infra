@@ -101,6 +101,17 @@
       "ip": [
         "udp:8472"
       ]
+    },
+    {
+      "src": [
+        "minipc"
+      ],
+      "dst": [
+        "tag:k3s-worker"
+      ],
+      "ip": [
+        "tcp:10250"
+      ]
     }
   ],
   "tests": [
@@ -149,6 +160,62 @@
         "minipc-lan:22",
         "minipc:6443",
         "homelab-pi:22"
+      ]
+    },
+    {
+      "src": "minipc",
+      "proto": "tcp",
+      "accept": [
+        "tag:k3s-worker:10250"
+      ],
+      "deny": [
+        "tag:k3s-worker:22",
+        "tag:k3s-worker:6443"
+      ]
+    },
+    {
+      "src": "minipc",
+      "proto": "udp",
+      "accept": [
+        "tag:k3s-worker:8472"
+      ],
+      "deny": [
+        "tag:k3s-worker:10250"
+      ]
+    },
+    {
+      "src": "minipc-lan",
+      "proto": "tcp",
+      "deny": [
+        "tag:k3s-worker:10250"
+      ]
+    },
+    {
+      "src": "homelab-pi",
+      "proto": "tcp",
+      "deny": [
+        "tag:k3s-worker:10250"
+      ]
+    },
+    {
+      "src": "homelab-pi-lan",
+      "proto": "tcp",
+      "deny": [
+        "tag:k3s-worker:10250"
+      ]
+    },
+    {
+      "src": "tag:k3s-worker",
+      "proto": "tcp",
+      "deny": [
+        "tag:k3s-worker:10250"
+      ]
+    },
+    {
+      "src": "admin-laptop",
+      "proto": "tcp",
+      "deny": [
+        "tag:k3s-worker:10250"
       ]
     }
   ],
