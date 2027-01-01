@@ -25,4 +25,15 @@ plan libjson-perl postgresql-16=16.16-0ubuntu0.24.04.1
 for fixture in "${fixture/Inst libjson-perl/Inst unexpected}" "${fixture/Inst postgresql-16/Inst postgresql-16 [16.15]}" "${fixture/0 upgraded/1 upgraded}" "$fixture"$'\nRemv x'; do
     if (plan libjson-perl postgresql-16); then exit 1; fi
 done
-echo 'refusal and APT plan checks passed'
+# Exercise the same append on a config without a trailing newline.
+eval "$(sed -n '/^append_loopback() {/,/^}/p' install.sh)"
+fixture_dir=$(mktemp -d)
+trap 'rm -r -- "$fixture_dir"' EXIT
+config=$fixture_dir/postgresql.conf
+printf '%s' 'port = 5432' > "$config"
+append_loopback "$config"
+printf "%s\n" 'port = 5432' "listen_addresses = '127.0.0.1'" | cmp - "$config"
+ln -s "$config" "$fixture_dir/link"
+if (append_loopback "$fixture_dir/link"); then exit 1; fi
+if (append_loopback "$fixture_dir/missing"); then exit 1; fi
+echo 'refusal, APT plan and loopback configuration checks passed'

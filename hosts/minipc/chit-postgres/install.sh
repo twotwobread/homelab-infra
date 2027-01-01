@@ -104,7 +104,11 @@ clusters=$(pg_lsclusters -h)
 [[ -z $clusters ]] || die 'registered cluster'
 pg_createcluster --port=5432 --start-conf=manual 16 chit -- \
     --auth-local=peer --auth-host=scram-sha-256 --data-checksums --encoding=UTF8
-pg_conftool 16 chit set listen_addresses 127.0.0.1
+append_loopback() {
+    [[ -f $1 && ! -L $1 ]] || die 'missing regular cluster configuration'
+    printf "%s\n" "" "listen_addresses = '127.0.0.1'" >> "$1"
+}
+append_loopback /etc/postgresql/16/chit/postgresql.conf
 restore
 trap - EXIT HUP INT TERM
 pg_ctlcluster 16 chit start
