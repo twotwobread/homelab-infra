@@ -11,6 +11,7 @@
 | 출발지 | 목적지 | 허용 |
 | --- | --- | --- |
 | 관리 노트북, iPhone, iPad | minipc Tailscale IPv4 | TCP 22, 443, 6767, 8443, 8200 |
+| 관리 노트북 | minipc Tailscale IPv4 | TCP 2222 (운영 미적용·실접속 미검증) |
 | 관리 노트북 | minipc LAN IPv4 | TCP 22, 6443 |
 | 관리 노트북 | Pi Tailscale IPv4 | TCP 22 |
 | iPhone, iPad, minipc | 관리 노트북 | TCP 22, 6767 |
@@ -19,6 +20,7 @@
 | EC2 워커 태그 | Pi LAN IPv4 | UDP 8472 |
 | minipc Tailscale IPv4 | EC2 워커 태그 | TCP 10250 (kubelet) |
 
+- TCP 2222 변경을 되돌릴 때는 적용 전 백업과 대조하여 전용 grant 한 개와 해당 2222 정책 테스트만 제거한다. 기존 grant와 테스트를 보존하고 정책 검증 후 기존 관리 SSH 접속을 확인한다.
 - `hosts`는 정책 내부의 주소 별칭이며 MagicDNS나 SSH config 설정이 아니다.
 - Windows가 VPN을 담당하며 WSL은 그 경로로 접속한다.
 - 기존 LAN 주소를 유지하기 위해 minipc가 자기 LAN IPv4의 `/32` 경로를 광고하고 관리 화면에서 승인해야 한다. 현재 사용자는 해당 구성의 연결 성공을 보고했다.

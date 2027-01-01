@@ -12,6 +12,11 @@
   },
   "grants": [
     {
+      "src": ["admin-laptop"],
+      "dst": ["minipc"],
+      "ip": ["tcp:2222"]
+    },
+    {
       "src": [
         "admin-laptop",
         "iphone",
@@ -115,6 +120,32 @@
     }
   ],
   "tests": [
+    {
+      "src": "admin-laptop",
+      "proto": "tcp",
+      "accept": ["minipc:2222"],
+      "deny": ["minipc-lan:2222", "homelab-pi:2222", "homelab-pi-lan:2222", "tag:k3s-worker:2222"]
+    },
+    {
+      "src": "admin-laptop",
+      "proto": "udp",
+      "deny": ["minipc:2222"]
+    },
+    {
+      "src": "iphone",
+      "proto": "tcp",
+      "deny": ["minipc:2222"]
+    },
+    {
+      "src": "ipad",
+      "proto": "tcp",
+      "deny": ["minipc:2222"]
+    },
+    {
+      "src": "tag:k3s-worker",
+      "proto": "tcp",
+      "deny": ["minipc:2222"]
+    },
     {
       "src": "admin-laptop",
       "accept": [
