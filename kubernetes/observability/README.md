@@ -26,6 +26,21 @@ kubectl --context homelab -n monitoring port-forward --address 127.0.0.1 svc/obs
 
 OTLP 수신 주소는 monitoring 내부의 otel-collector 서비스다. gRPC 4317과 HTTP 4318을 지원한다. [로그 허용 형식](otel-collector/README.md)은 노드 파일 수집에만 적용된다. 직접 OTLP를 쓰는 송신자는 민감 필드를 제거해야 한다. monitoring에 신뢰하지 않는 워크로드를 배치하지 않는다. 다른 네임스페이스의 Chit을 연결하려면 송신 주체와 전송 보호를 검토하고 별도 정책을 적용한다. Grafana 대시보드는 Git에서 관리하며 UI의 임시 변경은 재시작 후 사라질 수 있다. 외부 경보 전송은 설정하지 않는다.
 
+## Grafana 대시보드
+
+승인된 `otel-collector`와 `monitoring` 동기화 후 Grafana의 Dashboards에서 `homelab` 태그로 검색한다. Sidecar가 monitoring의 ConfigMap을 읽어 자동 등록한다. 기본 조회 범위는 6시간, 갱신 주기는 1분이다.
+
+| 대시보드 | 읽는 방법 |
+|---|---|
+| Homelab Overview | 두 로컬 노드의 CPU·메모리·루트 파일시스템 사용률, 전체 노드 Ready(1/0), 심각도별 발화 중 경보를 확인한다. |
+| Hybrid Infrastructure | 노드 provider ID의 `k3s://`와 `aws://`로 등록·Ready 수, 할당 가능한 CPU와 메모리를 구분한다. AWS 워커가 회수되면 AWS 선이 끊긴다. |
+| Karpenter Autoscaling | Ready 조건이 True로 전환되기 전 상태에 머문 시간과 NodeClaim 종료 시간의 1시간 p95를 본다. 생성·회수 건수, Pending·스케줄 불가 Pod, HPA 현재·목표 복제본과 함께 읽는다. |
+| Observability Health | 수집 실패 대상, 초당 샘플, TSDB 블록 크기와 PVC 사용률, Gateway span·Loki 로그 유입과 오류, Tempo 블록 저장 성공·실패를 확인한다. PVC 사용률은 kubelet이 보고하는 파일시스템 기준이다. |
+
+빈 패널이면 Explore에서 `up{job=~"otel-gateway|loki|tempo"}`를 먼저 확인한다. 1은 수집 성공, 0은 수집 실패, 대상 자체가 없으면 수집 구성의 동기화 상태를 확인한다. 정상 대상에서도 첫 이벤트 전에는 카운터가 없을 수 있고, 비율에는 두 샘플 이상이 필요하다. HPA가 없거나 지연 관측이 없는 구간도 빈 값이 정상이다.
+
 ## 복구
 
 동기화를 멈추고 실패한 앱의 상태와 이벤트를 보존한다. 이전 정상 Git 설정을 복원한 뒤 해당 앱만 수동 동기화한다. 최초 설치에서 입력 중단이 필요하면 Gateway와 Agent부터 중지한다. Prometheus Operator가 관리하는 복제본은 상위 리소스에서 조정한다. PVC, CRD, 네임스페이스와 관리자 Secret은 보존한다. local-path의 Delete 정책 때문에 PVC 삭제 시 데이터도 사라질 수 있다.
+
+대시보드 변경을 되돌릴 때는 monitoring과 otel-collector 설정을 같은 정상 리비전으로 복원한다. 자동 삭제가 꺼져 있으므로 신규 대시보드를 제거해야 하면 삭제 후보가 해당 대시보드 ConfigMap 4개인지 확인하고 승인된 범위만 정리한다.
