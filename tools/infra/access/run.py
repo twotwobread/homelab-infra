@@ -50,20 +50,24 @@ def attach(cert, key, identifier, action):
     bound_id, bound_action, deadline = identity.key_id.decode("ascii").split(":")
     public = identity.public_key().public_bytes(
         serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH).decode()
-    if (bound_id != identifier or bound_action != action
+    if (identity.valid_principals != [account(action).encode()] or bound_id != identifier or bound_action != action
             or public != key.get_name() + " " + key.get_base64()
             or not time.time() < int(deadline) <= time.time() + 90):
         raise ValueError
     key.load_certificate(cert)
 
 
-def connect(host, pinned, key):
+def account(action):
+    return "homelab-install" if action == "install-pg16" else "homelab-ops"
+
+
+def connect(host, pinned, key, user="homelab-ops"):
     transport = paramiko.Transport(socket.create_connection((host, 2222), timeout=8))
     try:
         transport.start_client(timeout=8)
         if transport.get_remote_server_key() != pinned:
             raise ValueError
-        transport.auth_publickey("homelab-ops", key)
+        transport.auth_publickey(user, key)
         return transport
     except BaseException:
         transport.close()
@@ -71,12 +75,12 @@ def connect(host, pinned, key):
 
 
 def check(host, pinned, key, identifier, action):
-    with connect(host, pinned, key) as transport:
+    with connect(host, pinned, key, account(action)) as transport:
         with transport.open_session(timeout=8) as channel:
             channel.settimeout(10)
             channel.exec_command(f"{identifier}:{action}")
             # The forced command returns only an exit code. No remote text is logged.
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + (180 if action == "install-pg16" else 10)
             while not channel.exit_status_ready():
                 if time.monotonic() > deadline:
                     raise TimeoutError
@@ -85,7 +89,7 @@ def check(host, pinned, key, identifier, action):
 
 
 def request_scope(args):
-    if len(args) != 2 or args[0] not in {"package", "database"}:
+    if len(args) != 2 or args[0] not in {"package", "database", "install-pg16"}:
         raise ValueError
     action, identifier = args
     parsed = uuid.UUID(identifier)
@@ -115,6 +119,8 @@ def main(args):
     site = site_config()
     pinned = paramiko.HostKeys(str(ROOT / "known_hosts")).lookup(
         f'[{site["host"]}]:2222')["ssh-ed25519"]
+    if action == "install-pg16" and site["host"] != "localhost":
+        raise ValueError
     key = ephemeral_key()
     print(action, identifier, key.get_name(), key.get_base64(), flush=True)
     wrapped = secret("Wrapped approval: ")
@@ -131,5 +137,8 @@ if __name__ == "__main__":
         code = main(sys.argv[1:])
     except Exception:
         code = 1
-    print({0: "Status confirmed.", 2: "Status check failed."}.get(code, "Request refused."))
+    messages = {0: "Status confirmed.", 2: "Status check failed."}
+    if sys.argv[1:2] == ["install-pg16"]:
+        messages = {0: "Package installed.", 2: "Install refused or failed."}
+    print(messages.get(code, "Request refused."))
     sys.exit(code if code in (0, 2) else 1)

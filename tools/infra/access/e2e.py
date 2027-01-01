@@ -26,8 +26,8 @@ def admin(path, body):
     return run.post(BASE, path, body, ROOT)
 
 
-def token(ttl="60s"):
-    value = admin("auth/token/create", {"policies": ["approve"], "no_default_policy": True,
+def token(ttl="60s", policy="approve"):
+    value = admin("auth/token/create", {"policies": [policy], "no_default_policy": True,
                                        "num_uses": 1, "ttl": ttl})["auth"]["client_token"]
     credentials.add(value.encode())
     return value
@@ -46,8 +46,8 @@ def issue(action="package", ttl="60s"):
     identifier = str(uuid.uuid4())
     public = key.get_name() + " " + key.get_base64()
     grant = f"{identifier}:{action}:{int(time.time()) + 60}"
-    single = token()
-    wrapped = approve.sign(BASE, single, public, grant, ttl)
+    single = token(policy="install" if action == "install-pg16" else "approve")
+    wrapped = approve.sign(BASE, single, public, grant, ttl, action)
     credentials.add(wrapped.encode())
     denied(approve.sign, BASE, single, public, grant)
     cert = run.post(BASE, "sys/wrapping/unwrap", {}, wrapped)["data"]["signed_key"]
@@ -73,15 +73,84 @@ def cli(action, identifier, expected, *, change=None, invalid=None):
             request[3] = run.ephemeral_key().get_base64()
         if invalid is None:
             signer = subprocess.run([sys.executable, "-I", "approve.py", *request],
-                                    input=token() + "\n", capture_output=True, text=True, timeout=8)
+                                    input=token(policy="install" if request[0] == "install-pg16" else "approve") + "\n",
+                                    capture_output=True, text=True, timeout=8)
             assert signer.returncode == 0 and not signer.stderr
             wrapped = signer.stdout.strip()
             credentials.add(wrapped.encode())
         else:
             wrapped = invalid
-        output, errors = client.communicate(wrapped + "\n", timeout=15)
+        output, errors = client.communicate(wrapped + "\n", timeout=180)
         assert client.returncode == expected and not errors
-        assert output == ("Status confirmed.\n" if expected == 0 else "Request refused.\n")
+        messages = {0: "Package installed." if action == "install-pg16" else "Status confirmed.",
+                    1: "Request refused.", 2: "Install refused or failed."}
+        assert output == messages[expected] + "\n"
+
+
+def install_tests(pinned):
+    action = "install-pg16"
+    identifier = str(uuid.uuid4())
+    key = run.ephemeral_key()
+    body = {"public_key": "ssh-ed25519 " + key.get_base64(), "valid_principals": "homelab-install",
+            "key_id": f"{identifier}:{action}:{int(time.time()) + 60}", "ttl": "60s"}
+    denied(run.post, BASE, "homelab-ssh/sign/install", body, token(), "60s")
+    denied(run.post, BASE, "homelab-ssh/sign/status", body, token(), "60s")
+    body["valid_principals"] = "homelab-ops"
+    denied(run.post, BASE, "homelab-ssh/sign/status", body, token(policy="install"), "60s")
+    wrap = run.post(BASE, "homelab-ssh/sign/status", body, token(), "60s")["wrap_info"]["token"]
+    credentials.add(wrap.encode())
+    cert = run.post(BASE, "sys/wrapping/unwrap", {}, wrap)["data"]["signed_key"]
+    denied(run.attach, cert, key, identifier, action)
+    key.load_certificate(cert)
+    for user in ("homelab-ops", "homelab-install"):
+        denied(run.connect, "localhost", pinned, key, user)
+
+    package = Path("/usr/lib/postgresql/16/bin/postgres")
+    assert not package.exists()
+    state = Path("/var/lib/homelab-access")
+    existing = Path("/etc/postgresql/fixture-existing.conf")
+    existing.parent.mkdir(exist_ok=True)
+    existing.write_bytes(b"retain-before-install")
+    blocked = str(uuid.uuid4())
+    cli(action, blocked, 2)
+    assert existing.read_bytes() == b"retain-before-install" and not package.exists()
+    existing.unlink()  # Remove only the fixture-owned sentinel.
+    for args in (["/usr/bin/dpkg", "--version"], ["/usr/bin/id"],
+                 ["/usr/local/libexec/homelab-install-pg16", "other.deb"]):
+        assert subprocess.run(["runuser", "-u", "homelab-install", "--", "sudo", "-n", *args],
+                              capture_output=True).returncode != 0
+    install_key, scoped = issue(action)
+    with run.connect("localhost", pinned, install_key, "homelab-install") as transport:
+        with transport.open_session() as channel:
+            channel.exec_command(f"{scoped}:{action} other.deb")
+            assert channel.recv_exit_status() == 1
+    assert not (state / scoped).exists()
+    cli(action, identifier, 0)
+    cli(action, identifier, 1)
+    cli("package", identifier, 1)
+    assert (state / identifier).read_text().startswith("install-pg16 consumed ")
+    assert package.exists()
+    assert subprocess.check_output(["dpkg-query", "-W", "-f=${Version}", "postgresql-16"]) == b"16.16-0ubuntu0.24.04.1"
+    assert not subprocess.check_output(["pg_lsclusters", "--no-header"])
+    assert not list(Path("/run/postgresql").glob(".s.PGSQL.*"))
+    assert all(p.read_text().strip() != "postgres" for p in Path("/proc").glob("[0-9]*/comm"))
+    for base in ("/etc/postgresql", "/var/lib/postgresql"):
+        assert not (Path(base) / "16/main").exists()
+    subprocess.run(["bash", "start-test-db.sh"], check=True)
+    data = Path("/tmp/pg/PG_VERSION")
+    config = Path("/tmp/pg/postgresql.conf")
+    pid = Path("/tmp/pg/postmaster.pid")
+    sql = ["runuser", "-u", "postgres", "--", "psql", "-XAt", "-v", "ON_ERROR_STOP=1", "-c"]
+    subprocess.run([*sql, "CREATE TABLE keep_row AS SELECT 37 AS n"], check=True, capture_output=True)
+    before = [p.read_bytes() for p in (data, config, pid)]
+    previous = str(uuid.uuid4())
+    cli(action, previous, 2)
+    assert before == [p.read_bytes() for p in (data, config, pid)]
+    assert subprocess.check_output([*sql, "SELECT n FROM keep_row"]) == b"37\n"
+    assert sum(" install postgresql-16:amd64 " in line for line in
+               Path("/var/log/dpkg.log").read_text().splitlines()) == 1
+    print("Approved offline installation, distinct signing roles, no auto-start, replay and preservation passed.", flush=True)
+    return {identifier, blocked, previous}
 
 
 def tests():
@@ -100,7 +169,9 @@ def tests():
     Path("/etc/ssh/homelab-access-ca.pub").write_text(ca)
     admin("homelab-ssh/roles/status", json.loads(Path("role.json").read_text()))
     admin("sys/policies/acl/approve", {"policy": Path("approve.hcl").read_text()})
-    subprocess.run(["/usr/sbin/sshd", "-f", "/fixture/sshd.conf"], check=True)
+    admin("homelab-ssh/roles/install", json.loads(Path("install/role.json").read_text()))
+    admin("sys/policies/acl/install", {"policy": Path("install/approve.hcl").read_text()})
+    subprocess.run(["/usr/sbin/sshd", "-f", "/run/fixture-sshd.conf"], check=True)
     pinned = paramiko.HostKeys("/etc/homelab-access/known_hosts")["[localhost]:2222"]["ssh-ed25519"]
     denied(run.post, BASE, "auth/token/create", {}, token())
     denied(run.post, BASE, "homelab-ssh/sign/status", {}, token())
@@ -108,7 +179,9 @@ def tests():
     for change in ("action", "id", "key"):
         cli("package", identifier, 1, change=change)
     assert not any(Path("/var/lib/homelab-access").iterdir())
+    install_ids = install_tests(pinned)
     cli("package", identifier, 0)
+    cli("install-pg16", identifier, 1)
     cli("database", identifier, 1)
     console_id = str(uuid.uuid4())
     console = subprocess.run(["bash", "console.sh", "database", console_id],
@@ -151,6 +224,7 @@ def tests():
         assert subprocess.run(["runuser", "-u", "homelab-ops", "--", "sudo", "-n", *args],
                               capture_output=True).returncode != 0
     records = list(Path("/var/lib/homelab-access").iterdir())
+    records = [r for r in records if r.name not in install_ids]
     assert len(records) == 3
     for record in records:
         assert run.re.fullmatch(r"(package|database) consumed \d+\nok \d+\n", record.read_text())

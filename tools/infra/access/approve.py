@@ -10,12 +10,13 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 sys.path.append(str(Path(__file__).resolve().parent))
-from run import post, request_scope, secret, site_config
+from run import account, post, request_scope, secret, site_config
 
 
-def sign(base, token, public, grant, ttl="60s"):
-    body = {"public_key": public, "valid_principals": "homelab-ops", "key_id": grant, "ttl": ttl}
-    return post(base, "homelab-ssh/sign/status", body, token, "60s")["wrap_info"]["token"]
+def sign(base, token, public, grant, ttl="60s", action="package"):
+    role = "install" if action == "install-pg16" else "status"
+    body = {"public_key": public, "valid_principals": account(action), "key_id": grant, "ttl": ttl}
+    return post(base, f"homelab-ssh/sign/{role}", body, token, "60s")["wrap_info"]["token"]
 
 
 def main(args):
@@ -30,7 +31,7 @@ def main(args):
     site = site_config()
     token = secret(f"Sign {action} {identifier} for {site['host']} (operator Vault token): ")
     grant = f"{identifier}:{action}:{int(time.time()) + 60}"
-    print(sign(site["vault"], token, public.decode(), grant))
+    print(sign(site["vault"], token, public.decode(), grant, action=action))
 
 
 if __name__ == "__main__":

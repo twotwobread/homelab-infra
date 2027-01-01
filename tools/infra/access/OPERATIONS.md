@@ -30,6 +30,16 @@ bash tools/infra/access/console.sh package "$request_id"
 
 미사용 승인 토큰은 발급 측에서 accessor로 폐기한다. 이미 발급한 SSH 인증서는 Vault 토큰 폐기로 취소되지 않는다. 긴급 차단 시 전용 리스너와 해당 서비스의 자식 세션을 종료하고 신규 서명 정책을 비활성화한다. CA 키 유출 시 신뢰 공개키를 제거하고 교체한다. 롤백은 전용 sudoers·서비스·계정 로그인 경로를 철회하고 기존 관리 경로를 확인한다. 감사·중복 방지 기록을 보존한다. 두 조회는 패키지나 DB를 변경하지 않는다.
 
+## 격리 시험용 PG16 설치
+
+저장소 루트에서 `bash tools/infra/access/fixture.sh`를 실행하면 새 Ubuntu 24.04 amd64 컨테이너에서 요청별 설치 승인부터 결과 확인까지 시험한다. 이미지 빌드에서 의존성을 먼저 설치하고 Ubuntu의 서명된 APT 인덱스에 있는 SHA-256으로 **postgresql-16 16.16-0ubuntu0.24.04.1** 파일 하나를 확인한다. 버전이 저장소에서 사라지면 빌드를 중단한다. 다른 버전으로 바꾸려면 별도의 패키지 검토가 필요하다.
+
+승인된 시험 콘솔의 작업명은 `install-pg16`이다. `bash tools/infra/access/console.sh install-pg16 "$request_id"`는 fixture의 localhost 전용 SSH와 설치 승인자의 서명 자격이 준비된 환경에서 사용한다. 조회용 role은 homelab-ops만 발급한다. 설치에는 [별도 정책](install/approve.hcl)과 [role](install/role.json)로 발급한 homelab-install principal이 필요하다. 승인자는 UUID·작업·공개키에 더해 이미지, 대상 버전, 기존 데이터 유무를 확인한다. 시험은 이 승인자 자격을 dev Vault에서 생성한다. 설치 계정·정책·helper를 운영 호스트에 배치하는 절차는 이 변경 범위에서 제외한다.
+
+fixture 전용 sshd가 두 계정을 구분한다. 두 계정은 root 소유 1770 디렉터리에 0600 파일을 배타 생성하여 조회·설치 간 UUID 재사용도 거부한다. [설치 sudoers](install/sudoers)는 [root 소유 helper](install/helper) 하나를 인자 없이 허용한다. helper는 외부 인터페이스, 기존 패키지 기록, 남아 있는 클러스터 데이터·설정, 비정상 dpkg 상태, 자동 main 생성·서비스 기동 억제 설정, 패키지 경로·권한·해시를 확인한다. 조건이 맞는 경우에만 준비된 deb 하나를 네트워크 없이 설치한다.
+
+설치가 시작되기 전에 root 전용 시도 기록을 남기므로 다른 UUID로도 자동 재실행되지 않는다. 종료 코드 2나 연결 중단 시 운영자가 설치 결과·dpkg 상태·감사 기록을 확인한다. 자동 수리·삭제·재설치는 수행하지 않는다. 회수 시 설치 서명권과 전용 로그인·sudo 접근을 닫고 기존 데이터·설정과 시도 기록을 보존한다. 실제 클러스터 생성, 서비스 기동, 앱 연결 및 백업은 별도 작업이다. E2E는 자동 main 생성·기동이 없음을 확인한 **후에** 조회 회귀 시험용 DB를 별도로 시작한다.
+
 ## 로컬 검증
 
 저장소 루트에서 `bash tools/infra/access/fixture.sh`를 실행한다. Docker와 로컬 Vault 바이너리(기본 ~/.local/bin/vault)가 필요하다. 이미지 빌드는 패키지를 내려받으며 시험 컨테이너는 네트워크 none, 공개 포트·호스트 마운트 없이 실행된다. Vault dev TLS, SSH 키와 PG16 인스턴스는 런타임에 생성한다. 정상 조회 및 거부 시나리오가 모두 통과하면 종료 코드 0을 반환한다.

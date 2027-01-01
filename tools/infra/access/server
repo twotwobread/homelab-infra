@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 """Used as AuthorizedPrincipalsCommand and the dedicated account's login shell."""
 import os
+import pwd
 import re
 import subprocess
 import sys
@@ -8,15 +9,16 @@ import time
 
 STATE = "/var/lib/homelab-access"
 SHELL = "/usr/local/libexec/homelab-access"
-GRANT = re.compile(r"([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}):(package|database):([0-9]{10})")
+GRANT = re.compile(r"([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}):(package|database|install-pg16):([0-9]{10})")
 COMMANDS = {
+    "install-pg16": ["-u", "root", "/usr/local/libexec/homelab-install-pg16"],
     "package": ["-u", "nobody", "/usr/bin/dpkg-query", "-W", "-f=${db:Status-Status}", "postgresql-16"],
     "database": ["-u", "postgres", "/usr/lib/postgresql/16/bin/pg_isready", "-q", "-h", "/var/run/postgresql", "-p", "5432"],
 }
 
 
 def main(args):
-    principal = len(args) == 2 and args[0] == "principal"
+    principal = len(args) in (2, 3) and args[0] == "principal"
     if not principal and args != ["-c", SHELL]:
         return 1
     grant = args[1] if principal else os.getenv("HOMELAB_GRANT", "")
@@ -26,9 +28,15 @@ def main(args):
     request, action, deadline = match.groups()
     if not time.time() < int(deadline) <= time.time() + 90:
         return 1
+    expected_user = "homelab-install" if action == "install-pg16" else "homelab-ops"
     if principal:
-        print(f'restrict,environment="HOMELAB_GRANT={grant}" homelab-ops')
+        login = args[2] if len(args) == 3 else "homelab-ops"
+        if login != expected_user:
+            return 1
+        print(f'restrict,environment="HOMELAB_GRANT={grant}" {expected_user}')
         return 0
+    if pwd.getpwuid(os.getuid()).pw_name != expected_user:
+        return 1
     if os.getenv("SSH_ORIGINAL_COMMAND") != f"{request}:{action}":
         return 1
     directory = os.open(STATE, os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -40,7 +48,7 @@ def main(args):
         os.fsync(directory)
         result = subprocess.run(["/usr/bin/sudo", "-n", *COMMANDS[action]],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, timeout=8, env={"LC_ALL": "C"})
+                                stderr=subprocess.DEVNULL, timeout=150 if action == "install-pg16" else 8, env={"LC_ALL": "C"})
         ok = result.returncode == 0 and (action != "package" or result.stdout == b"installed")
         status = "ok" if ok else "check-failed"
         audit.write(f"{status} {int(time.time())}\n")
