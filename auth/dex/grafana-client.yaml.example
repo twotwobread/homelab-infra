@@ -1,0 +1,6 @@
+# Append this entry to the existing staticClients list when enabling Grafana.
+- id: homelab-grafana
+  name: Homelab Grafana
+  secretEnv: GRAFANA_OIDC_CLIENT_SECRET
+  redirectURIs:
+    - http://localhost:3000/login/generic_oauth

@@ -1,0 +1,14 @@
+[Unit]
+Description=MiniPC pod TCP relay to local Tailscale Serve for Dex
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I -B %h/.local/lib/homelab-dex/relay.py
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

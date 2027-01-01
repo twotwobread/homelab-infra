@@ -77,12 +77,18 @@ def main(archive):
             options.append("ServerSideApply=true")
             chart, values = spec["sources"]
             assert "source" not in spec and values == {"repoURL": GIT, "targetRevision": "develop", "ref": "values"}
+            files = chart["helm"]["valueFiles"]
+            base = "$values/" + VALUES
+            dex = "$values/kubernetes/observability/monitoring/grafana-dex.yaml"
+            assert files == [base, dex]
             assert chart == {"chart": "kube-prometheus-stack", "repoURL": REPO, "targetRevision": "69.8.2",
-                             "helm": {"releaseName": "obs-monitor", "skipTests": True, "valueFiles": ["$values/" + VALUES]}}
+                             "helm": {"releaseName": "obs-monitor", "skipTests": True, "valueFiles": files}}
             info = yaml.safe_load(subprocess.check_output(["helm", "show", "chart", archive]))
             assert (info["name"], info["version"]) == (chart["chart"], chart["targetRevision"])
             cmd = ["helm", "template", "obs-monitor", archive, "--namespace", "monitoring",
-                   "--include-crds", "--skip-tests", "-f", str(ROOT / VALUES)]
+                   "--include-crds", "--skip-tests"]
+            for file in files:
+                cmd.extend(["-f", str(ROOT / file.removeprefix("$values/"))])
         else:
             assert "sources" not in spec and spec["source"] == {"repoURL": GIT, "targetRevision": "develop", "path": path}
             cmd = ["kubectl", "kustomize", str(ROOT / path)]

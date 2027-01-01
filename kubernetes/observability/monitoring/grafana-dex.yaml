@@ -1,0 +1,34 @@
+grafana:
+  hostAliases:
+    - ip: 10.42.0.1
+      hostnames: [nika.tail132c0e.ts.net]
+  envValueFrom:
+    DEX_DNS_NAME:
+      secretKeyRef: {name: obs-grafana-dex, key: dex-dns-name}
+    GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET:
+      secretKeyRef: {name: obs-grafana-dex, key: client-secret}
+    DEX_APPROVED_SUB:
+      secretKeyRef: {name: obs-grafana-dex, key: approved-sub}
+  grafana.ini:
+    server:
+      root_url: http://localhost:3000/
+    auth:
+      disable_login_form: false
+      oauth_allow_insecure_email_lookup: false
+    auth.generic_oauth:
+      name: Dex
+      enabled: true
+      auto_login: false
+      allow_sign_up: true
+      client_id: homelab-grafana
+      scopes: openid profile email
+      use_pkce: true
+      auth_url: https://${DEX_DNS_NAME}:8443/auth
+      token_url: https://${DEX_DNS_NAME}:8443/token
+      api_url: https://${DEX_DNS_NAME}:8443/userinfo
+      validate_id_token: true
+      jwk_set_url: https://${DEX_DNS_NAME}:8443/keys
+      tls_skip_verify_insecure: false
+      role_attribute_path: "sub && sub == '${DEX_APPROVED_SUB}' && 'Viewer' || ''"
+      role_attribute_strict: true
+      allow_assign_grafana_admin: false
