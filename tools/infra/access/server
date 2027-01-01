@@ -17,7 +17,7 @@ COMMANDS = {
 
 def main(args):
     principal = len(args) == 2 and args[0] == "principal"
-    if not principal and (args != ["-c", SHELL] or os.getenv("SSH_ORIGINAL_COMMAND")):
+    if not principal and args != ["-c", SHELL]:
         return 1
     grant = args[1] if principal else os.getenv("HOMELAB_GRANT", "")
     match = GRANT.fullmatch(grant)
@@ -29,6 +29,8 @@ def main(args):
     if principal:
         print(f'restrict,environment="HOMELAB_GRANT={grant}" homelab-ops')
         return 0
+    if os.getenv("SSH_ORIGINAL_COMMAND") != f"{request}:{action}":
+        return 1
     directory = os.open(STATE, os.O_DIRECTORY | os.O_NOFOLLOW)
     marker = os.open(request, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=directory)
     with os.fdopen(marker, "w") as audit:

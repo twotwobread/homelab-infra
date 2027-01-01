@@ -1,4 +1,4 @@
-"""Operator entry point. Only the signing request consumes an operator token."""
+"""Executor: publish a one-use public key and accept a wrapped approval."""
 import getpass
 import io
 import json
@@ -43,10 +43,18 @@ def ephemeral_key():
     return paramiko.Ed25519Key.from_private_key(io.StringIO(private.decode()))
 
 
-def sign(base, token, key, grant, ttl="60s"):
-    body = {"public_key": key.get_name() + " " + key.get_base64(),
-            "valid_principals": "homelab-ops", "key_id": grant, "ttl": ttl}
-    return post(base, "homelab-ssh/sign/status", body, token, "60s")["wrap_info"]["token"]
+def attach(cert, key, identifier, action):
+    identity = serialization.load_ssh_public_identity(cert.encode("ascii"))
+    if not isinstance(identity, serialization.SSHCertificate):
+        raise ValueError
+    bound_id, bound_action, deadline = identity.key_id.decode("ascii").split(":")
+    public = identity.public_key().public_bytes(
+        serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH).decode()
+    if (bound_id != identifier or bound_action != action
+            or public != key.get_name() + " " + key.get_base64()
+            or not time.time() < int(deadline) <= time.time() + 90):
+        raise ValueError
+    key.load_certificate(cert)
 
 
 def connect(host, pinned, key):
@@ -62,11 +70,11 @@ def connect(host, pinned, key):
         raise
 
 
-def check(host, pinned, key):
+def check(host, pinned, key, identifier, action):
     with connect(host, pinned, key) as transport:
         with transport.open_session(timeout=8) as channel:
             channel.settimeout(10)
-            channel.invoke_shell()
+            channel.exec_command(f"{identifier}:{action}")
             # The forced command returns only an exit code. No remote text is logged.
             deadline = time.monotonic() + 10
             while not channel.exit_status_ready():
@@ -76,31 +84,43 @@ def check(host, pinned, key):
             return channel.recv_exit_status()
 
 
-def main(args):
+def request_scope(args):
     if len(args) != 2 or args[0] not in {"package", "database"}:
         raise ValueError
     action, identifier = args
     parsed = uuid.UUID(identifier)
     if parsed.version != 4 or str(parsed) != identifier:
         raise ValueError
+    return action, identifier
+
+
+def site_config():
     site = json.loads((ROOT / "site.json").read_text())
     if not re.fullmatch(r"https://[a-zA-Z0-9.-]+(:[0-9]+)?", site["vault"]):
         raise ValueError
-    pinned = paramiko.HostKeys(str(ROOT / "known_hosts")).lookup(
-        f'[{site["host"]}]:2222')["ssh-ed25519"]
+    return site
+
+
+def secret(prompt):
     warnings.simplefilter("error", getpass.GetPassWarning)
     if sys.stdin.isatty():
-        token = getpass.getpass(f"Approve {action} on {site['host']} for {identifier} (Vault token): ")
-    elif stat.S_ISFIFO(os.fstat(0).st_mode):
-        token = sys.stdin.buffer.readline(4096).decode().strip()
-    else:
-        raise ValueError
+        return getpass.getpass(prompt)
+    if stat.S_ISFIFO(os.fstat(0).st_mode):
+        return sys.stdin.buffer.readline(4096).decode().strip()
+    raise ValueError
+
+
+def main(args):
+    action, identifier = request_scope(args)
+    site = site_config()
+    pinned = paramiko.HostKeys(str(ROOT / "known_hosts")).lookup(
+        f'[{site["host"]}]:2222')["ssh-ed25519"]
     key = ephemeral_key()
-    grant = f"{identifier}:{action}:{int(time.time()) + 60}"
-    wrapped = sign(site["vault"], token, key, grant)
+    print(action, identifier, key.get_name(), key.get_base64(), flush=True)
+    wrapped = secret("Wrapped approval: ")
     cert = post(site["vault"], "sys/wrapping/unwrap", {}, wrapped)["data"]["signed_key"]
-    key.load_certificate(cert)
-    return check(site["host"], pinned, key)
+    attach(cert, key, identifier, action)
+    return check(site["host"], pinned, key, identifier, action)
 
 
 if __name__ == "__main__":

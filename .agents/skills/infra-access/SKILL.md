@@ -15,4 +15,4 @@ JSON
 
 성공은 입력 형식과 로컬 접수만 확인한다. 실패는 비영 종료다. 같은 OS 계정과 홈의 모든 worktree는 0700 디렉터리 ~/.homelab-infra-preflight 안에 빈 0600 ID 파일을 공유한다. 기록을 지우면 재전송 보호가 사라진다. 같은 계정의 세션 간 인증 경계로 사용하지 않는다. 명령·비밀 인자·환경 원문을 전달하지 않는다. 실제 작업은 담당 운영자가 별도 승인 범위를 확정한 뒤 진행한다.
 
-실행 자격을 갖춘 운영자는 [초기 설정·회수와 실행 절차](../../../tools/infra/access/OPERATIONS.md)를 따른다. 승인된 package 상태 조회는 프로젝트 루트에서 `python3 -I tools/infra/access/run.py package "$request_id"`로 실행한다. 로컬 모의 접수 결과로 실행 권한을 부여하지 않는다.
+실행 자격을 갖춘 운영자는 [초기 설정·회수와 실행 절차](../../../tools/infra/access/OPERATIONS.md)를 따른다. 승인된 package 상태 조회는 프로젝트 루트에서 `bash tools/infra/access/console.sh package "$request_id"`로 실행한다. 로컬 모의 접수 결과로 실행 권한을 부여하지 않는다.
