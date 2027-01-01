@@ -1,0 +1,7 @@
+[Unit]
+Description=Forward Grafana connections to the monitoring ClusterIP
+Requires=grafana-proxy.socket
+After=grafana-proxy.socket
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 10.43.1.124:80

@@ -18,7 +18,7 @@
 
 ## 조회와 경계
 
-저장소 루트에서 아래 명령으로 홈랩의 monitoring 네임스페이스에 있는 Grafana 서비스를 로컬 루프백에만 연결한다. 실행 중 http://127.0.0.1:3000 에서 관리자로 로그인하고 Homelab autoscaling 대시보드와 Explore의 세 데이터 소스를 확인한다. 종료하려면 Ctrl+C를 누른다.
+기본 프로필에서는 저장소 루트에서 아래 명령으로 홈랩의 monitoring 네임스페이스에 있는 Grafana 서비스를 로컬 루프백에만 연결한다. 실행 중 http://127.0.0.1:3000 에서 관리자로 로그인하고 Homelab autoscaling 대시보드와 Explore의 세 데이터 소스를 확인한다. 종료하려면 Ctrl+C를 누른다.
 
 ```sh
 kubectl --context homelab -n monitoring port-forward --address 127.0.0.1 svc/obs-monitor-grafana 3000:80
@@ -56,8 +56,43 @@ OTLP 수신 주소는 monitoring 내부의 otel-collector 서비스다. gRPC 431
 
 [monitoring Application](../argocd/applications/monitoring.yaml)은 기본 values 뒤에 [Dex 값 파일](monitoring/grafana-dex.yaml)을 읽는다. 기존 관리자 Secret `obs-grafana`도 계속 사용한다. 총괄 담당자는 수동 동기화 전에 다음 준비를 마친다.
 
-1. 기존 관리자 로그인을 확인한다. Dex 호스트의 로컬 설정과 env를 보호된 위치에 백업한다. [Grafana 클라이언트 항목](../../auth/dex/grafana-client.yaml.example)을 기존 `staticClients` 목록에 추가하고 전용 무작위 값을 mode 600인 `dex.env.local`의 `GRAFANA_OIDC_CLIENT_SECRET`에 넣는다. 승인된 재생성 후 kubectl과 Vault 로그인을 확인한다.
+1. 기존 관리자 로그인을 확인한다. Dex 호스트의 로컬 설정과 env를 보호된 위치에 백업한다. [Grafana 클라이언트 항목](../../auth/dex/grafana-client.yaml.example)을 기존 `staticClients` 목록에 반영한다. 이미 같은 ID가 있으면 기존 redirectURIs를 예제의 단일 HTTPS 콜백으로 교체한다. 신규 설치에서는 전용 무작위 값을 mode 600인 `dex.env.local`의 `GRAFANA_OIDC_CLIENT_SECRET`에 넣는다. 승인된 재생성 후 kubectl과 Vault 로그인을 확인한다.
 2. 대상 context와 `monitoring` namespace를 확인한다. 보호된 비밀 관리 경로로 `obs-grafana-dex` Secret을 준비한다. `dex-dns-name`은 Pod의 hostAliases와 같은 `nika.tail132c0e.ts.net`을 담는다(스킴·포트·경로 제외). `client-secret`은 Dex와 같은 값, `approved-sub`는 기존 HTTPS issuer에서 인증된 승인 GitHub 계정의 정확한 Dex subject다. Dex가 인코딩한 단일 값만 사용하고 공백·인용부호·줄바꿈·Kubernetes의 `oidc:` 접두사를 배제한다. 원문과 토큰은 Git·로그·셸 인자에 넣지 않는다.
 3. MiniPC에 [Dex TCP relay](../../auth/dex/relay.md)를 준비한다. 브라우저와 Grafana Pod 양쪽에서 해당 호스트의 8443 포트로 Dex discovery에 접근할 수 있는지, TLS 인증서와 issuer가 일치하는지 확인한다.
-4. 저장소 루트에서 Helm, PyYAML, jmespath 환경으로 `python3 -B kubernetes/observability/check-grafana-dex.py /tmp/obs-chart.tgz`를 실행한다. 인자는 CI 체크섬과 일치하는 69.8.2 차트다. 기본·활성 프로필이 로컬에서 렌더되고 승인·타인·누락 subject 조건이 통과하면 PASS가 출력된다. 승인된 서버 dry-run과 수동 동기화 후 위 조회 절차로 3000 포트를 포워드한다. 브라우저에서 `http://localhost:3000`으로 열어 기존 관리자 로그인, Dex 승인 계정의 Viewer 로그인, 다른 Dex 계정의 거부를 각각 새 세션에서 확인한다.
-5. 복구 시 Application과 validate-local.py의 기대 목록을 기본 values 하나로 되돌리고 수동 동기화해 관리자 로그인을 확인한다. 이미 발급된 Grafana 세션을 즉시 회수해야 하면 별도로 종료한다. Dex에서 Grafana 항목과 전용 환경 변수만 제거해 재생성하고 kubectl·Vault를 재확인한다. Grafana가 기본 구성으로 준비된 뒤 전용 Secret을 회수하고 MiniPC relay를 중지한다.
+4. 저장소 루트에서 Helm, PyYAML, jmespath 환경으로 `python3 -B kubernetes/observability/check-grafana-dex.py /tmp/obs-chart.tgz`를 실행한다. 인자는 CI 체크섬과 일치하는 69.8.2 차트다. 기본·활성 프로필이 로컬에서 렌더되고 승인·타인·누락 subject 조건이 통과하면 PASS가 출력된다.
+
+### MiniPC 전환
+
+승인된 전환 시 MiniPC의 저장소 루트에서 실행한다. 먼저 아래 조회로 서비스 IP와 포트가 `10.43.1.124:80`인지, Serve의 HTTPS 8443 루트가 기존 Dex를 가리키고 `/grafana/`가 비어 있는지 확인한다. 현재 Serve 상태를 보호된 위치에 기록한다. 로그인 전에도 socket이 필요하면 사용자 lingering 설정을 확인한다.
+
+```bash
+kubectl --context homelab -n monitoring get svc obs-monitor-grafana
+tailscale serve status
+loginctl show-user "$USER" -p Linger
+```
+
+같은 사용자로 unit을 설치하고 socket만 활성화한다. 첫 연결에서 서비스가 시작된다. 루프백 상태 확인이 성공하면 Serve에 경로를 추가한다. Serve가 접두사를 제거하므로 Grafana는 루트 경로로 요청을 받는다.
+
+```bash
+install -Dm644 -t ~/.config/systemd/user kubernetes/observability/monitoring/grafana-proxy.{socket,service}
+systemctl --user daemon-reload
+systemctl --user enable --now grafana-proxy.socket
+curl -fsS http://127.0.0.1:13000/api/health
+tailscale serve --bg --https=8443 --set-path=/grafana/ http://127.0.0.1:13000
+tailscale serve status
+```
+
+승인된 서버 dry-run과 수동 동기화 후 Dex discovery와 기존 kubectl·Vault 로그인을 재확인한다. tailnet 브라우저에서 `https://nika.tail132c0e.ts.net:8443/grafana/`를 열고 자산 로딩, 관리자 로그인, 승인 계정의 Viewer 로그인과 다른 계정 거부를 각각 새 세션에서 확인한다.
+
+### 이전 Dex 로그인 구성으로 복구
+
+MiniPC에서 아래 명령으로 Grafana 경로와 전용 프록시를 해제하고 기존 Dex 루트를 확인한다.
+
+```bash
+tailscale serve --https=8443 --set-path=/grafana/ off
+tailscale serve status
+systemctl --user disable --now grafana-proxy.socket
+systemctl --user stop grafana-proxy.service
+```
+
+이전 Grafana values와 Dex의 기존 localhost 콜백을 함께 복원하고 승인된 수동 동기화와 Dex 재생성 후 위 포트 포워딩으로 `http://localhost:3000`에서 관리자·Viewer 로그인을 확인한다. Dex 연동 자체를 철회하면 Application과 validate-local.py에서 Dex 값 파일만 제외하고 동기화한다. 기본 관리자 로그인을 확인한 후 Grafana 전용 Dex 클라이언트와 전용 Secret을 회수한다. 즉시 회수가 필요한 기존 Grafana 세션도 종료한다.
