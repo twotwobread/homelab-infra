@@ -1,4 +1,4 @@
-# Optional values file. The incoming webhook is bound to Nika #homelab-infra.
+# Optional values file. The incoming webhook is bound to nika #homelab-infra.
 alertmanager:
   alertmanagerSpec:
     secrets: [obs-alertmanager-slack]
