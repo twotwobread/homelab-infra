@@ -29,6 +29,7 @@ class LocalContract(unittest.TestCase):
         dep, = [o for o in self.operator if o["kind"] == "Deployment"]
         pod = dep["spec"]["template"]["spec"]
         self.assertEqual(dep["metadata"]["namespace"], "vault-secrets-operator-system")
+        self.assertEqual(pod.get("nodeSelector"), {"kubernetes.io/hostname": "minipc"})
         self.assertEqual(pod["hostAliases"], [{"ip": "100.64.29.60", "hostnames": ["nika.tail132c0e.ts.net"]}])
         manager, = [c for c in pod["containers"] if c["name"] == "manager"]
         self.assertIn("--client-cache-persistence-model=none", manager["args"])
