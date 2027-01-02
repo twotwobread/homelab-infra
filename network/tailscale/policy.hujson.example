@@ -12,6 +12,11 @@
   },
   "grants": [
     {
+      "src": ["homelab-pi"],
+      "dst": ["minipc"],
+      "ip": ["tcp:8200"]
+    },
+    {
       "src": ["admin-laptop"],
       "dst": ["minipc"],
       "ip": ["tcp:2222"]
@@ -120,6 +125,27 @@
     }
   ],
   "tests": [
+    {
+      "src": "homelab-pi",
+      "proto": "tcp",
+      "accept": ["minipc:8200"],
+      "deny": ["minipc:22", "minipc:8201", "minipc-lan:8200"]
+    },
+    {
+      "src": "homelab-pi",
+      "proto": "udp",
+      "deny": ["minipc:8200"]
+    },
+    {
+      "src": "homelab-pi-lan",
+      "proto": "tcp",
+      "deny": ["minipc:8200"]
+    },
+    {
+      "src": "tag:k3s-worker",
+      "proto": "tcp",
+      "deny": ["minipc:8200"]
+    },
     {
       "src": "admin-laptop",
       "proto": "tcp",

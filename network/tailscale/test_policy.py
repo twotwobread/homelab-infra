@@ -1,4 +1,4 @@
-"""Structural regression checks for the example's explicit worker grants."""
+"""Structural regression checks for the example's explicit worker and Pi Vault grants."""
 import json
 from pathlib import Path
 import unittest
@@ -8,11 +8,31 @@ WORKER = "tag:k3s-worker"
 KUBELET = f"{WORKER}:10250"
 
 
-class WorkerPolicyTests(unittest.TestCase):
+class PolicyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         lines = Path(__file__).with_name("policy.hujson.example").read_text().splitlines()
         cls.policy = json.loads("\n".join(s for s in lines if not s.lstrip().startswith("//")))
+
+    def test_pi_vault_grant(self):
+        self.assertEqual(self.policy["hosts"]["homelab-pi"], "<PI_TAILSCALE_IPV4>")
+        grants = [g for g in self.policy["grants"] if {"homelab-pi", "*"} & set(g["src"])]
+        self.assertEqual(grants, [{"src": ["homelab-pi"], "dst": ["minipc"], "ip": ["tcp:8200"]}])
+
+    def test_pi_vault_assertions(self):
+        cases = [
+            ("homelab-pi", "tcp", "accept", {"minipc:8200"}),
+            ("homelab-pi", "tcp", "deny", {"minipc:22", "minipc:8201", "minipc-lan:8200"}),
+            ("homelab-pi", "udp", "deny", {"minipc:8200"}),
+            ("homelab-pi-lan", "tcp", "deny", {"minipc:8200"}),
+            (WORKER, "tcp", "deny", {"minipc:8200"}),
+        ]
+        for src, proto, field, expected in cases:
+            with self.subTest(src=src, proto=proto, field=field):
+                targets = {target for t in self.policy["tests"]
+                           if t["src"] == src and t.get("proto") == proto
+                           for target in t.get(field, [])}
+                self.assertFalse(expected - targets, expected - targets)
 
     def test_worker_access(self):
         self.assertEqual(self.policy["hosts"]["minipc"], "<MINIPC_TAILSCALE_IPV4>")

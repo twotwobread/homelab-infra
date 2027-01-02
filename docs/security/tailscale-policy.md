@@ -12,6 +12,7 @@
 | --- | --- | --- |
 | 관리 노트북, iPhone, iPad | minipc Tailscale IPv4 | TCP 22, 443, 6767, 8443, 8200 |
 | 관리 노트북 | minipc Tailscale IPv4 | TCP 2222 (운영 미적용·실접속 미검증) |
+| Pi Tailscale IPv4 | minipc Tailscale IPv4 | TCP 8200 (Vault) |
 | 관리 노트북 | minipc LAN IPv4 | TCP 22, 6443 |
 | 관리 노트북 | Pi Tailscale IPv4 | TCP 22 |
 | iPhone, iPad, minipc | 관리 노트북 | TCP 22, 6767 |
@@ -30,6 +31,12 @@
 - Tailscale SSH 정책은 없으며 기존 OpenSSH 인증을 사용한다.
 - TCP 6443 접근 허용은 Kubernetes 인증/RBAC를 우회하지 않는다.
 
+## Pi에서 MiniPC Vault 접근
+
+두 호스트 로그에서 Pi의 Tailscale IPv4에서 MiniPC의 Vault TCP 8200으로 향하는 패킷이 ACL에 의해 차단됐다는 운영 보고를 반영했다. 이 grant는 같은 Pi 주소를 사용하는 프로세스에도 적용된다. Vault TLS와 인증·인가, [Vault Secrets Operator의 MiniPC 고정 배치](../../kubernetes/vault-secrets/README.md)는 유지한다.
+
+적용 전 현재 정책을 백업하고 두 별칭이 각 호스트의 Tailscale IPv4인지 대조한다. 기존 정책에 Pi 전용 grant 한 개와 관련 tests만 병합한다. 저장 전 전체 정책 테스트에서 TCP 8200 허용과 다른 포트·UDP·Pi LAN 및 워커 출발지 거부를 확인한다. 기존 규칙과 충돌하면 적용을 보류한다. 롤백 시 백업과 대조해 이번 grant와 관련 tests만 제거하고 전체 테스트를 다시 검증한다.
+
 ## Mesh에서 워커 CPU 지표 수집
 
 [혼합 환경 실험](../validation/karpenter-cpu-autoscale.md)에서 Metrics Server가 워커 kubelet을 조회할 때 시간 초과가 발생했다. 기존 UDP 8472 규칙은 Flannel의 VXLAN용이다. 예제에 아래 항목을 별도로 추가했다. 2026-11-20 검증 범위에는 이 경로가 포함되지 않는다.
@@ -40,7 +47,7 @@
 
 - Metrics Server가 MiniPC에서 실행되고 워커로 가는 패킷의 출발지가 SNAT 등을 거쳐 MiniPC의 Tailscale IPv4가 되는 경우를 대상으로 한다. 같은 주소로 나가는 다른 Pod나 호스트 프로세스도 이 포트에 도달할 수 있다. kubelet의 TLS와 인증·인가는 유지한다.
 - MiniPC LAN 주소나 Pod 주소가 보존되거나 Metrics Server가 Pi 등 다른 노드로 이동하면 이 규칙으로 연결을 보장하지 않는다. 수집 Pod의 배치와 실제 출발 주소부터 확인한다. 기존 VXLAN grant의 여러 출발지에 TCP 10250을 일괄 추가하거나 워커의 인터넷 인바운드를 열지 않는다.
-- 저장소 루트에서 `python3 -B network/tailscale/test_policy.py`로 바이트코드 파일을 남기지 않고 예제의 워커 grant와 정책 테스트 구성을 검사한다. 두 검사 모두 통과하면 `OK`가 표시된다. 이 검사는 실제 tailnet의 유효 권한을 평가하지 않는다.
+- 저장소 루트에서 `python3 -B network/tailscale/test_policy.py`로 바이트코드 파일을 남기지 않고 예제의 워커 및 Pi Vault grant와 정책 테스트 구성을 검사한다. 모든 검사가 통과하면 `OK`가 표시된다. 이 검사는 실제 tailnet의 유효 권한을 평가하지 않는다.
 - 기존 정책을 백업하고 주소 별칭을 확인한 뒤 해당 grant와 관련 [정책 테스트](https://tailscale.com/docs/reference/syntax/policy-file#tests)를 병합한다. 테스트에서 MiniPC의 TCP 10250 허용, 같은 포트의 UDP 거부, 다른 출발지의 TCP 거부를 확인한다. 기존 허용 규칙과 충돌하면 적용을 중단하고 범위를 검토한다.
 - 승인된 워커 시험에서 `homelab` context의 `kube-system` Metrics Server 로그와 `karpenter-poc`의 PodMetrics를 대조한다. 워커와 MiniPC 양쪽 Ready Pod의 CPU 표본이 연속 갱신되는지 확인한다. API 프록시 성공이나 HPA 평균값만으로 판단하지 않는다.
 - 되돌릴 때는 추가한 grant와 이에 의존하는 테스트만 이전 상태로 복구한다. 기존 SSH, K3s API, UDP 8472 권한과 경로 광고를 유지한다. 워커 지표가 누락된 동안 자동 축소에 의존하지 않는다.
