@@ -27,6 +27,8 @@ k get crd -o name | grep secrets.hashicorp.com
 k -n chit-prod get secret chit-api-runtime chit-ghcr-pull --ignore-not-found -o name
 ```
 
+차트의 `controller.nodeSelector` 설정으로 manager Deployment, CRD 업그레이드 및 삭제 전 정리 hook Job을 `kubernetes.io/hostname=minipc`인 단일 노드에만 배치한다. MiniPC 장애로 manager가 중단되면 다른 노드로 자동 전환되지 않아 Vault 변경 사항이 Kubernetes Secret에 동기화되지 않는다. MiniPC에 스케줄링할 수 없는 동안에는 두 hook Job도 실행될 수 없어 업그레이드와 삭제가 지연될 수 있다. 기존 Secret에는 마지막으로 동기화한 값이 남는다. 배치 제약을 롤백하려면 이 변경을 되돌린 버전에서 대상 context와 namespace를 확인하고 승인 후 `./operator.sh install`을 다시 실행한다. 재배치된 manager의 Ready 상태와 Vault 동기화 재개를 확인한다.
+
 최초에 전용 operator namespace가 없으면 install이 생성한다. 다음은 클러스터 공유 CRD·RBAC와 manager를 설치하고 제한된 두 SA를 만든다. manager Pod에만 `100.64.29.60 nika.tail132c0e.ts.net`을 매핑한다. VaultConnection은 HTTPS 이름과 시스템 CA로 서버를 검증한다. 전용 SA에는 Pod token 자동 마운트를 끄며 TokenReview create만 추가한다.
 
 ```sh
