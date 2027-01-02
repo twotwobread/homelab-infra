@@ -1,0 +1,15 @@
+controller:
+  hostAliases:
+    - ip: 100.64.29.60
+      hostnames: [nika.tail132c0e.ts.net]
+  manager:
+    clientCache:
+      persistenceModel: none
+    globalTransformationOptions:
+      excludeRaw: true
+    globalVaultAuthOptions:
+      allowDefaultGlobals: false
+defaultVaultConnection:
+  enabled: false
+defaultAuthMethod:
+  enabled: false

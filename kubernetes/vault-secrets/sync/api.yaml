@@ -1,0 +1,49 @@
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: chit-api-sync
+  namespace: chit-prod
+spec:
+  vaultConnectionRef: chit-vault
+  method: kubernetes
+  mount: homelab-k8s
+  kubernetes:
+    role: chit-api-sync
+    serviceAccount: chit-api-sync
+    audiences: [https://kubernetes.default.svc.cluster.local]
+    tokenExpirationSeconds: 600
+---
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata:
+  name: chit-api-sync
+  namespace: chit-prod
+spec:
+  vaultAuthRef: chit-api-sync
+  type: kv-v2
+  mount: homelab-chit
+  path: prod/api
+  refreshAfter: 30s
+  hmacSecretData: true
+  rolloutRestartTargets:
+    - kind: Deployment
+      name: chit-api
+  destination:
+    create: true
+    overwrite: false
+    name: chit-api-runtime
+    type: Opaque
+    transformation:
+      excludeRaw: true
+      excludes: ['.*']
+      templates:
+        DATABASE_URL:
+          text: >-
+            {{- $v := get .Secrets "DATABASE_URL" -}}
+            {{- if not (and (kindIs "string" $v) (trim $v)) -}}{{ fail "DATABASE_URL required" }}{{- end -}}
+            {{ $v }}
+        AUTH_TOKEN_SECRET:
+          text: >-
+            {{- $v := get .Secrets "AUTH_TOKEN_SECRET" -}}
+            {{- if not (and (kindIs "string" $v) (trim $v)) -}}{{ fail "AUTH_TOKEN_SECRET required" }}{{- end -}}
+            {{ $v }}

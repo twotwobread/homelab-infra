@@ -1,0 +1,44 @@
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultAuth
+metadata:
+  name: chit-ghcr-sync
+  namespace: chit-prod
+spec:
+  vaultConnectionRef: chit-vault
+  method: kubernetes
+  mount: homelab-k8s
+  kubernetes:
+    role: chit-ghcr-sync
+    serviceAccount: chit-ghcr-sync
+    audiences: [https://kubernetes.default.svc.cluster.local]
+    tokenExpirationSeconds: 600
+---
+apiVersion: secrets.hashicorp.com/v1beta1
+kind: VaultStaticSecret
+metadata:
+  name: chit-ghcr-sync
+  namespace: chit-prod
+spec:
+  vaultAuthRef: chit-ghcr-sync
+  type: kv-v2
+  mount: homelab-chit
+  path: prod/ghcr
+  refreshAfter: 30s
+  hmacSecretData: true
+  destination:
+    create: true
+    overwrite: false
+    name: chit-ghcr-pull
+    type: kubernetes.io/dockerconfigjson
+    transformation:
+      excludeRaw: true
+      excludes: ['.*']
+      templates:
+        .dockerconfigjson:
+          text: >-
+            {{- $user := get .Secrets "username" -}}
+            {{- $token := get .Secrets "token" -}}
+            {{- if not (and (kindIs "string" $user) (trim $user) (kindIs "string" $token) (trim $token)) -}}
+            {{ fail "GHCR username and token required" }}{{- end -}}
+            {{- $entry := dict "username" $user "auth" (printf "%s:%s" $user $token | b64enc) -}}
+            {{ dict "auths" (dict "ghcr.io" $entry) | mustToJson }}
